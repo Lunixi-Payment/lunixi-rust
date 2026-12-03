@@ -8,6 +8,37 @@ use serde_json::{Value, json};
 
 /// Largest integer represented exactly by JavaScript JSON numbers.
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// Result codes of `void` on a `PROCESSING` payment with an open request
+/// waiting for the buyer (Request to Pay approval — also
+/// `DENIZBANK_REQUEST_TO_PAY` —, bank transfer instruction, QR): the request
+/// is cancelled through the shared cancellation and the envelope's `code`
+/// (`Response::envelope`, or `Error::Api` `code` when the answer is not 2xx)
+/// is the result. Follow the final state with `get` or the webhook.
+pub mod payment_pending_action {
+    /// The request was closed, no money moved; the payment is `FAILED`.
+    pub const CANCELLED: &str = "payment.pending_action.cancelled";
+    /// The buyer paid during the cancellation; the payment is `CAPTURED`.
+    pub const ALREADY_COMPLETED: &str = "payment.pending_action.already_completed";
+    /// The provider does not withdraw the request now; it stays open (the
+    /// buyer can reject it in their bank).
+    pub const NOT_CANCELLABLE: &str = "payment.pending_action.not_cancellable";
+    /// The result is being verified; the payment is `NEEDS_RECONCILIATION`.
+    pub const CANCEL_UNCONFIRMED: &str = "payment.pending_action.cancel_unconfirmed";
+    /// Nothing is open; try again in a few seconds.
+    pub const NOT_OPEN: &str = "payment.pending_action.not_open";
+    /// The request is being processed; try again in a few seconds.
+    pub const BUSY: &str = "payment.pending_action.busy";
+    /// Every code.
+    pub const ALL: &[&str] = &[
+        CANCELLED,
+        ALREADY_COMPLETED,
+        NOT_CANCELLABLE,
+        CANCEL_UNCONFIRMED,
+        NOT_OPEN,
+        BUSY,
+    ];
+}
 /// Smallest installment count in `enabled_installments` (single payment).
 pub const MIN_ENABLED_INSTALLMENT: u8 = 1;
 /// Largest installment count accepted in `enabled_installments`.
@@ -159,6 +190,12 @@ pub struct IntentRequest {
         serialize_with = "ascending_installments"
     )]
     pub enabled_installments: Option<Vec<u8>>,
+    /// Pins the payment to a provider and/or one of your connections
+    /// ([`RoutingPin`](crate::RoutingPin)). The pin is written to the intent;
+    /// the browser never sees it. `STRICT`: the form offers only the methods
+    /// the target supports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<crate::RoutingPin>,
 }
 impl IntentRequest {
     /// Creates a checkout form request from trusted server-side order values.
@@ -190,9 +227,13 @@ impl IntentRequest {
             force_3d: None,
             settings: None,
             enabled_installments: None,
+            routing: None,
         }
     }
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(pin) = &self.routing {
+            pin.validate()?;
+        }
         money(&self.amount)?;
         currency(&self.currency)?;
         if self.order_id.trim().is_empty() || self.order_id.len() > 200 {
@@ -375,7 +416,10 @@ impl Payments<'_> {
             )
             .await
     }
-    /// Releases an authorization; this is not a captured payment refund.
+    /// Releases an authorization; this is not a captured payment refund. On
+    /// a `PROCESSING` payment with an open request waiting for the buyer it
+    /// cancels that request; the code is a
+    /// [`payment_pending_action`](crate::payment_pending_action) value.
     pub async fn void(&self, id: &str, key: &str) -> Result<Response> {
         valid_id(id)?;
         require_key(key)?;

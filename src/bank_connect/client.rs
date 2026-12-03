@@ -1,12 +1,16 @@
 //! `client.bank_connect()`: connected bank accounts, balances and
-//! transactions; `transfers()` and `fx()` for money movement.
+//! transactions; `pos_accounts()` for the bank's merchant (POS) records;
+//! `transfers()`, `transfer_recipients()` and `fx()` for money movement.
 
 use super::values::{
     BANK_CONNECT_BOOKED_RANGE_MAX_DAYS, BANK_CONNECT_MAX_ACCOUNT_FILTER, BANK_CONNECT_MAX_LIMIT,
-    BANK_TRANSFER_DESCRIPTION_MAX, BANK_TRANSFER_IBAN_MAX, BANK_TRANSFER_RECEIVER_NAME_MAX,
-    BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_ROUTES, bank_account_status,
-    bank_connect_filters, bank_connection_status, bank_fx_order_status, bank_transaction_direction,
-    bank_transaction_type, bank_transfer_status,
+    BANK_POS_TRANSACTION_RANGE_MAX_DAYS, BANK_TRANSFER_DESCRIPTION_MAX, BANK_TRANSFER_IBAN_MAX,
+    BANK_TRANSFER_RECEIVER_FIELDS, BANK_TRANSFER_RECEIVER_NAME_MAX,
+    BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_RECIPIENT_NICKNAME_MAX,
+    BANK_TRANSFER_RECIPIENT_SEARCH_MAX, BANK_TRANSFER_ROUTES, bank_account_status,
+    bank_connect_filters, bank_connection_status, bank_fx_order_status, bank_pos_filters,
+    bank_pos_transaction_type, bank_transaction_direction, bank_transaction_type,
+    bank_transfer_status,
 };
 use crate::{
     Client, Error, Method, Request, Response, Result,
@@ -18,6 +22,7 @@ use crate::{
 use serde_json::{Map, Value};
 
 const BASE: &str = "/api/v1/bank-connect";
+const POS_BASE: &str = "/api/v1/bank-connect/pos-accounts";
 const CURSOR_MAX_LENGTH: usize = 2048;
 
 /// Bank accounts — read your connected bank accounts, balances and
@@ -52,8 +57,45 @@ impl Client {
 /// `bank-connect:transfer` and a key with an IP allowlist. With an API key
 /// there is no e-mail code: `create` answers `SUBMITTED` and the transfer is
 /// queued for the bank; follow it with `get` or the `bank_transfer.*`
-/// webhooks. Lunixi does not check the balance: the bank decides.
+/// webhooks. The rail (own account, same bank, FAST or EFT) is set when the
+/// transfer is created; `preview` shows it beforehand. Lunixi does not check
+/// the balance: the bank decides.
+///
+/// The receiver is exactly one of `receiverIban` (typed IBAN),
+/// `recipientId` (a saved recipient, see
+/// [`BankConnectTransferRecipients`]) or `receiverAccountId` (your own
+/// account on the same connection: internal transfer).
 pub struct BankConnectTransfers<'a> {
+    client: &'a Client,
+}
+
+/// Saved recipients (`bank_connect().transfer_recipients()`,
+/// `/api/v1/bank-connect/transfer-recipients`). Same scope and IP allowlist
+/// rule as transfers. The full IBAN is never returned (only `ibanMasked`);
+/// send money to a saved recipient with `transfers().create` and
+/// `recipientId`. One recipient per IBAN and environment: creating an
+/// existing IBAN is 409 `bank_connect.transfer.recipient_exists`
+/// (`details.recipientId`).
+pub struct BankConnectTransferRecipients<'a> {
+    client: &'a Client,
+}
+
+/// POS accounts (`bank_connect().pos_accounts()`,
+/// `/api/v1/bank-connect/pos-accounts`): your merchant (acquiring) records
+/// at a connected bank — merchant accounts, terminals, POS transactions, the
+/// value date calendar and the end-of-day summary.
+///
+/// These are the bank's records: every terminal of yours at the bank is
+/// included. They are read only on a connection whose `capabilities`
+/// include `POS_ACQUIRING`. Card numbers are masked; amounts are minor-unit
+/// text; a field without a value is `null`. Scopes: `bank-connect:view` for
+/// accounts, terminals and `request_sync`; `bank-connect:transactions:view`
+/// for transactions, the statement and the day summary. 404
+/// `bank_connect.acquiring_account.not_found` for an unknown POS account;
+/// 400 `bank_connect.acquiring.range_invalid` for a range the service
+/// rejects. Filters are checked against
+/// [`BANK_POS_FILTERS`](crate::BANK_POS_FILTERS) before sending.
+pub struct BankConnectPosAccounts<'a> {
     client: &'a Client,
 }
 
@@ -72,9 +114,21 @@ impl<'a> BankConnect<'a> {
             client: self.client,
         }
     }
+    /// Saved transfer recipients (`bank-connect:transfer`).
+    pub fn transfer_recipients(&self) -> BankConnectTransferRecipients<'a> {
+        BankConnectTransferRecipients {
+            client: self.client,
+        }
+    }
     /// Currency exchange (`bank-connect:transfer`).
     pub fn fx(&self) -> BankConnectFx<'a> {
         BankConnectFx {
+            client: self.client,
+        }
+    }
+    /// POS accounts: the bank's merchant records (`POS_ACQUIRING`).
+    pub fn pos_accounts(&self) -> BankConnectPosAccounts<'a> {
+        BankConnectPosAccounts {
             client: self.client,
         }
     }
@@ -177,12 +231,45 @@ impl BankConnectTransfers<'_> {
             route_call(self.client, "listTransferPurposes", &[], query, None, None).await?;
         Ok(unwrap(&response))
     }
+    /// Route preview (`POST /transfers/preview`): `{rail, arrival,
+    /// receiverBank, receiverIbanMasked, ownAccount, fastStatus, notes}`
+    /// ([`bank_transfer_arrival`](crate::bank_transfer_arrival),
+    /// [`bank_fast_status`](crate::bank_fast_status),
+    /// [`bank_transfer_preview_note`](crate::bank_transfer_preview_note)).
+    /// Stores nothing and sends nothing to the bank. `request`: `accountId`,
+    /// `amountMinor`, exactly one receiver field (`receiverIban` |
+    /// `recipientId` | `receiverAccountId`), optional `currency`. `rail`
+    /// `UNKNOWN`: the bank offers no preview; the transfer can still be
+    /// sent. `create` applies the same rule (`transfer.plannedRail`).
+    pub async fn preview(&self, request: &Value) -> Result<Value> {
+        let mut body = check_body("previewTransfer", request)?;
+        check_receiver(&mut body)?;
+        check_currency(&mut body)?;
+        let response = route_call(
+            self.client,
+            "previewTransfer",
+            &[],
+            vec![],
+            Some(Value::Object(body)),
+            None,
+        )
+        .await?;
+        Ok(unwrap(&response))
+    }
     /// Creates an outgoing transfer (`POST /transfers`, HTTP 201):
-    /// `{transfer, stepUp, replayed}`. `request`: `accountId`,
-    /// `receiverIban` (TR IBAN, at most 42 characters), `receiverName`
-    /// (2–140 characters), `amountMinor` (positive minor-unit text,
-    /// `"150075"` = 1,500.75 TRY), optional `currency`, `paymentPurpose`
-    /// (a code from `list_purposes`) and `description` (at most 140).
+    /// `{transfer, stepUp, replayed}`; the transfer carries `plannedRail`,
+    /// `railFallbackFrom` (`FAST` when FAST was definitively rejected and
+    /// the transfer was resent via EFT), `recipientId` and
+    /// `receiverAccountId`. `request`: `accountId`, exactly one receiver —
+    /// `receiverIban` (TR IBAN, at most 42 characters), `recipientId` (a
+    /// saved recipient) or `receiverAccountId` (your own account, internal
+    /// transfer) —, `receiverName` (2–140 characters; required with
+    /// `receiverIban`, otherwise the saved / account name is used when left
+    /// out), `amountMinor` (positive minor-unit text, `"150075"` = 1,500.75
+    /// TRY), optional `currency`, `paymentPurpose` (a code from
+    /// `list_purposes`), `description` (at most 140) and `saveRecipient`
+    /// (`{nickname?}`: save the receiver once the bank accepts the transfer;
+    /// ignored with `receiverAccountId`).
     ///
     /// `idempotency_key` (8–200 printable ASCII) is a new UUID for `None`;
     /// the request is retried (`Config::max_retries`) after a network error
@@ -224,6 +311,191 @@ impl BankConnectTransfers<'_> {
         )
         .await?;
         Ok(unwrap(&response))
+    }
+}
+
+impl BankConnectTransferRecipients<'_> {
+    /// Saved recipients, newest first (`GET /transfer-recipients`): `q`
+    /// (1–64 characters; name, nickname or bank name), `limit` 1–100,
+    /// `cursor`.
+    pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
+        let query = transfer_query(filters, "listTransferRecipients")?;
+        let response = route_call(
+            self.client,
+            "listTransferRecipients",
+            &[],
+            query,
+            None,
+            None,
+        )
+        .await?;
+        Ok(to_page(&response))
+    }
+    /// Adds a recipient (`POST /transfer-recipients`, HTTP 201): `iban` (TR
+    /// IBAN), `name` (2–140 characters), optional `nickname` (at most 64).
+    pub async fn create(&self, request: &Value) -> Result<Value> {
+        let mut body = check_body("createTransferRecipient", request)?;
+        if let Some(name) = body.get("name") {
+            let name = check_name(name, "bank transfer recipient name: 2-140 characters")?;
+            body.insert("name".to_owned(), Value::String(name));
+        }
+        if let Some(nickname) = body.get("nickname") {
+            let nickname = check_nickname(nickname)?;
+            body.insert("nickname".to_owned(), Value::String(nickname));
+        }
+        let response = route_call(
+            self.client,
+            "createTransferRecipient",
+            &[],
+            vec![],
+            Some(Value::Object(body)),
+            None,
+        )
+        .await?;
+        Ok(unwrap(&response))
+    }
+    /// Changes `name` and/or `nickname` (`PATCH
+    /// /transfer-recipients/{recipientId}`); the IBAN cannot change.
+    /// `nickname: ""` removes the nickname (sent as is); `null` leaves a
+    /// field out.
+    pub async fn update(&self, recipient_id: &str, changes: &Value) -> Result<Value> {
+        let object = object_of(
+            changes,
+            "updateTransferRecipient changes must be a JSON object",
+        )?;
+        if object.keys().any(|key| key != "name" && key != "nickname") {
+            return Err(Error::Invalid(
+                "updateTransferRecipient accepts only name and nickname",
+            ));
+        }
+        let mut body = Map::new();
+        if let Some(name) = object.get("name").filter(|value| !value.is_null()) {
+            let name = check_name(name, "bank transfer recipient name: 2-140 characters")?;
+            body.insert("name".to_owned(), Value::String(name));
+        }
+        if let Some(nickname) = object.get("nickname").filter(|value| !value.is_null()) {
+            body.insert(
+                "nickname".to_owned(),
+                Value::String(check_nickname(nickname)?),
+            );
+        }
+        if body.is_empty() {
+            return Err(Error::Invalid(
+                "updateTransferRecipient needs name or nickname",
+            ));
+        }
+        let response = route_call(
+            self.client,
+            "updateTransferRecipient",
+            &[recipient_id],
+            vec![],
+            Some(Value::Object(body)),
+            None,
+        )
+        .await?;
+        Ok(unwrap(&response))
+    }
+    /// Removes a recipient (`DELETE /transfer-recipients/{recipientId}`);
+    /// past transfers are not affected and the IBAN can be added again.
+    /// Answers `{deleted: true}`.
+    pub async fn delete(&self, recipient_id: &str) -> Result<Value> {
+        let response = route_call(
+            self.client,
+            "deleteTransferRecipient",
+            &[recipient_id],
+            vec![],
+            None,
+            None,
+        )
+        .await?;
+        Ok(unwrap(&response))
+    }
+}
+
+impl BankConnectPosAccounts<'_> {
+    /// Your POS accounts (`GET /pos-accounts`; `connectionId`, `limit`,
+    /// `cursor`).
+    pub async fn list_accounts(&self, filters: &Value) -> Result<CursorPage> {
+        let query = pos_query(filters, "listPosAccounts")?;
+        Ok(to_page(&self.read(String::new(), query).await?))
+    }
+    /// One POS account.
+    pub async fn get_account(&self, pos_account_id: &str) -> Result<Value> {
+        let path = pos_account_path(pos_account_id)?;
+        Ok(unwrap(&self.read(path, vec![]).await?))
+    }
+    /// The terminals of a POS account (`GET /pos-accounts/{id}/terminals`;
+    /// `limit`, `cursor`).
+    pub async fn list_terminals(
+        &self,
+        pos_account_id: &str,
+        filters: &Value,
+    ) -> Result<CursorPage> {
+        let path = format!("{}/terminals", pos_account_path(pos_account_id)?);
+        let query = pos_query(filters, "listPosTerminals")?;
+        Ok(to_page(&self.read(path, query).await?))
+    }
+    /// POS transactions (`GET /pos-accounts/{id}/transactions`, scope
+    /// `bank-connect:transactions:view`). `from` (inclusive) / `to`
+    /// (exclusive) filter on the transaction time: ISO 8601 with a time
+    /// zone, at most 92 days apart; without them the last 30 days. `type`
+    /// one [`bank_pos_transaction_type`](crate::bank_pos_transaction_type)
+    /// value or a list; `cardBrand` (VISA, MASTERCARD, TROY, AMEX);
+    /// `minAmountMinor` / `maxAmountMinor` inclusive, non-negative
+    /// minor-unit text; `provisional` `true` only intraday rows, `false`
+    /// only final ones; `terminalId`, `limit`, `cursor`.
+    pub async fn list_transactions(
+        &self,
+        pos_account_id: &str,
+        filters: &Value,
+    ) -> Result<CursorPage> {
+        let path = format!("{}/transactions", pos_account_path(pos_account_id)?);
+        let query = pos_query(filters, "listPosTransactions")?;
+        check_pos_ranges(&query)?;
+        Ok(to_page(&self.read(path, query).await?))
+    }
+    /// The value date calendar (`GET /pos-accounts/{id}/statement`, scope
+    /// `bank-connect:transactions:view`): amounts to be credited per value
+    /// date (gross, commission, service fee, net), oldest value date first.
+    /// `from` / `to` are `YYYY-MM-DD` value dates, both inclusive; without
+    /// `from` today, without `to` 60 days after today. `terminalId`,
+    /// `limit`, `cursor`.
+    pub async fn list_statement(
+        &self,
+        pos_account_id: &str,
+        filters: &Value,
+    ) -> Result<CursorPage> {
+        let path = format!("{}/statement", pos_account_path(pos_account_id)?);
+        let query = pos_query(filters, "listPosStatement")?;
+        Ok(to_page(&self.read(path, query).await?))
+    }
+    /// End-of-day status and totals of one day (`GET
+    /// /pos-accounts/{id}/days/{businessDate}`; `YYYY-MM-DD`, Turkey time;
+    /// scope `bank-connect:transactions:view`). `status` is a
+    /// [`bank_pos_day_status`](crate::bank_pos_day_status) value.
+    pub async fn get_day_summary(
+        &self,
+        pos_account_id: &str,
+        business_date: &str,
+    ) -> Result<Value> {
+        let day = pos_day(business_date)?;
+        let path = format!("{}/days/{day}", pos_account_path(pos_account_id)?);
+        Ok(unwrap(&self.read(path, vec![]).await?))
+    }
+    /// Brings the intraday read forward (`POST /pos-accounts/{id}/sync`, no
+    /// body): `{acquiringAccountId, syncStatus, scheduledAt, coalesced}`.
+    /// `SCHEDULED` with `scheduledAt` when the bank's read interval has not
+    /// passed; a request while one is waiting joins it (`coalesced: true`).
+    pub async fn request_sync(&self, pos_account_id: &str) -> Result<Value> {
+        let path = format!("{POS_BASE}{}/sync", pos_account_path(pos_account_id)?);
+        let response = self.client.send(Request::new(Method::POST, path)).await?;
+        Ok(unwrap(&response))
+    }
+
+    async fn read(&self, path: String, query: Vec<(String, String)>) -> Result<Response> {
+        let mut request = Request::new(Method::GET, format!("{POS_BASE}{path}"));
+        request.query = query;
+        self.client.send(request).await
     }
 }
 
@@ -377,27 +649,39 @@ fn check_body(name: &str, request: &Value) -> Result<Map<String, Value>> {
     Ok(body)
 }
 
-fn check_transfer_body(body: &mut Map<String, Value>) -> Result<()> {
-    let length = |key: &str| {
-        body.get(key)
-            .and_then(Value::as_str)
-            .map_or(0, |text| text.chars().count())
+/// Exactly one of `receiverIban` / `recipientId` / `receiverAccountId` (the
+/// gateway answers 400 `receiver.exactly_one_required`), sent trimmed;
+/// returns its name.
+fn check_receiver(body: &mut Map<String, Value>) -> Result<&'static str> {
+    let given: Vec<&'static str> = BANK_TRANSFER_RECEIVER_FIELDS
+        .iter()
+        .copied()
+        .filter(|key| body.contains_key(*key))
+        .collect();
+    let &[field] = given.as_slice() else {
+        return Err(Error::Invalid(
+            "bank transfer receiver: exactly one of receiverIban, recipientId, receiverAccountId",
+        ));
     };
-    if body
-        .get("receiverIban")
+    let text = body
+        .get(field)
         .and_then(Value::as_str)
-        .is_some_and(|iban| iban.len() > BANK_TRANSFER_IBAN_MAX)
-    {
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or(Error::Invalid(
+            "bank transfer receiver must be a non-empty string",
+        ))?
+        .to_owned();
+    if field == "receiverIban" && text.chars().count() > BANK_TRANSFER_IBAN_MAX {
         return Err(Error::Invalid(
             "bank transfer receiverIban: at most 42 characters",
         ));
     }
-    let name = length("receiverName");
-    if !(BANK_TRANSFER_RECEIVER_NAME_MIN..=BANK_TRANSFER_RECEIVER_NAME_MAX).contains(&name) {
-        return Err(Error::Invalid(
-            "bank transfer receiverName: 2-140 characters",
-        ));
-    }
+    body.insert(field.to_owned(), Value::String(text));
+    Ok(field)
+}
+
+fn check_currency(body: &mut Map<String, Value>) -> Result<()> {
     if body.contains_key("currency") {
         let currency = require_currency(
             body.get("currency"),
@@ -405,6 +689,72 @@ fn check_transfer_body(body: &mut Map<String, Value>) -> Result<()> {
         )?;
         body.insert("currency".to_owned(), Value::String(currency));
     }
+    Ok(())
+}
+
+/// Non-empty text of 2–140 characters, trimmed.
+fn check_name(value: &Value, message: &'static str) -> Result<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|name| {
+            (BANK_TRANSFER_RECEIVER_NAME_MIN..=BANK_TRANSFER_RECEIVER_NAME_MAX)
+                .contains(&name.chars().count())
+        })
+        .map(str::to_owned)
+        .ok_or(Error::Invalid(message))
+}
+
+/// Text of at most 64 characters, trimmed (`""` removes the nickname on
+/// `update`).
+fn check_nickname(value: &Value) -> Result<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|nickname| nickname.chars().count() <= BANK_TRANSFER_RECIPIENT_NICKNAME_MAX)
+        .map(str::to_owned)
+        .ok_or(Error::Invalid(
+            "bank transfer recipient nickname: a string of at most 64 characters",
+        ))
+}
+
+/// `saveRecipient`: an object with an optional `nickname`; an absent or
+/// `""` nickname is sent as `{}`.
+fn save_recipient(value: &Value) -> Result<Value> {
+    let message = "bank transfer saveRecipient: an object with an optional nickname";
+    let object = value.as_object().ok_or(Error::Invalid(message))?;
+    if object.keys().any(|key| key != "nickname") {
+        return Err(Error::Invalid(message));
+    }
+    let mut out = Map::new();
+    if let Some(nickname) = object
+        .get("nickname")
+        .filter(|nickname| !nickname.is_null() && nickname.as_str() != Some(""))
+    {
+        out.insert(
+            "nickname".to_owned(),
+            Value::String(check_nickname(nickname)?),
+        );
+    }
+    Ok(Value::Object(out))
+}
+
+fn check_transfer_body(body: &mut Map<String, Value>) -> Result<()> {
+    let receiver = check_receiver(body)?;
+    if receiver == "receiverIban" && !body.contains_key("receiverName") {
+        return Err(Error::Invalid(
+            "bank transfer receiverName is required with receiverIban",
+        ));
+    }
+    if let Some(name) = body.get("receiverName") {
+        let name = check_name(name, "bank transfer receiverName: 2-140 characters")?;
+        body.insert("receiverName".to_owned(), Value::String(name));
+    }
+    if let Some(save) = body.get("saveRecipient") {
+        let save = save_recipient(save)?;
+        body.insert("saveRecipient".to_owned(), save);
+    }
+    check_currency(body)?;
     if let Some(purpose) = body.get("paymentPurpose") {
         let valid = purpose.as_str().is_some_and(|code| {
             (1..=64).contains(&code.len())
@@ -444,7 +794,8 @@ fn id_text(value: &str) -> Result<String> {
     }
 }
 
-/// Filters of `list` / `list_orders`, checked against the route's query fields.
+/// Filters of `list` / `list_orders` / recipient `list`, checked against the
+/// route's query fields.
 fn transfer_query(filters: &Value, route: &str) -> Result<Vec<(String, String)>> {
     let allowed = find(BANK_TRANSFER_ROUTES, route)?.query;
     let statuses = if route == "listFxOrders" {
@@ -456,8 +807,107 @@ fn transfer_query(filters: &Value, route: &str) -> Result<Vec<(String, String)>>
         "status" => list_of(value, statuses, "bank transfer status filter"),
         "accountId" => text_of(value).and_then(|text| id_text(&text)),
         "createdFrom" | "createdTo" => text_of(value),
+        "q" => value
+            .as_str()
+            .map(str::trim)
+            .filter(|q| !q.is_empty() && q.chars().count() <= BANK_TRANSFER_RECIPIENT_SEARCH_MAX)
+            .map(str::to_owned)
+            .ok_or(Error::Invalid("bank transfer recipient q: 1-64 characters")),
         other => common_filter(other, value),
     })
+}
+
+// ── POS account filters ─────────────────────────────────────────────────────
+
+fn pos_account_path(pos_account_id: &str) -> Result<String> {
+    Ok(format!("/{}", path_segment(pos_account_id)?))
+}
+
+fn pos_query(filters: &Value, route: &str) -> Result<Vec<(String, String)>> {
+    let allowed = bank_pos_filters(route).ok_or(Error::Invalid("POS account route"))?;
+    let statement = route == "listPosStatement";
+    pick(filters, allowed, |key, value| match key {
+        "connectionId" | "terminalId" => text_of(value).and_then(|text| id_text(&text)),
+        "from" | "to" if statement => value
+            .as_str()
+            .ok_or(Error::Invalid("POS statement date: YYYY-MM-DD"))
+            .and_then(pos_day),
+        "from" | "to" => text_of(value),
+        "type" => list_of(
+            value,
+            bank_pos_transaction_type::ALL,
+            "POS transaction type filter",
+        ),
+        "cardBrand" => value
+            .as_str()
+            .map(str::trim)
+            .filter(|brand| {
+                (1..=16).contains(&brand.len()) && brand.bytes().all(|b| b.is_ascii_alphabetic())
+            })
+            .map(str::to_owned)
+            .ok_or(Error::Invalid(
+                "POS cardBrand filter: a card brand such as VISA, MASTERCARD, TROY or AMEX",
+            )),
+        "minAmountMinor" | "maxAmountMinor" => minor_text(
+            value,
+            false,
+            "POS amount filter: minor-unit text (0 or more)",
+        ),
+        "provisional" => value
+            .as_bool()
+            .map(|flag| flag.to_string())
+            .ok_or(Error::Invalid("POS provisional filter: true or false")),
+        other => common_filter(other, value),
+    })
+}
+
+/// A `YYYY-MM-DD` date, trimmed.
+fn pos_day(value: &str) -> Result<String> {
+    let day = value.trim();
+    let valid = day.len() == 10
+        && day.bytes().enumerate().all(|(index, b)| {
+            if index == 4 || index == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if valid {
+        Ok(day.to_owned())
+    } else {
+        Err(Error::Invalid("POS date: YYYY-MM-DD"))
+    }
+}
+
+/// When both parse, `from <= to` and at most 92 days apart;
+/// `minAmountMinor <= maxAmountMinor`.
+fn check_pos_ranges(query: &[(String, String)]) -> Result<()> {
+    let get = |name: &str| {
+        query
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let parse = |text: Option<&str>| text.and_then(crate::timestamp::parse_rfc3339);
+    if let (Some(from), Some(to)) = (parse(get("from")), parse(get("to"))) {
+        if from > to {
+            return Err(Error::Invalid("POS from must not be after to"));
+        }
+        if to.duration_since(from).map_or(0, |span| span.as_secs())
+            > BANK_POS_TRANSACTION_RANGE_MAX_DAYS as u64 * 86_400
+        {
+            return Err(Error::Invalid("POS from and to: at most 92 days apart"));
+        }
+    }
+    let amount = |name: &str| get(name).and_then(|value| value.parse::<i64>().ok());
+    if let (Some(min), Some(max)) = (amount("minAmountMinor"), amount("maxAmountMinor"))
+        && min > max
+    {
+        return Err(Error::Invalid(
+            "POS minAmountMinor must not be greater than maxAmountMinor",
+        ));
+    }
+    Ok(())
 }
 
 // ── Bank-account filters ────────────────────────────────────────────────────

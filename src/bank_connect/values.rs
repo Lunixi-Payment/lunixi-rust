@@ -1,5 +1,6 @@
-//! Bank accounts, transfers and currency exchange (`/api/v1/bank-connect`):
-//! value sets, filters and the transfer route table.
+//! Bank accounts, POS accounts, transfers and currency exchange
+//! (`/api/v1/bank-connect`): value sets, filters and the transfer route
+//! table.
 
 use crate::route_table::Route;
 
@@ -101,13 +102,17 @@ pub mod bank_availability {
 }
 
 /// What a bank or a connection offers (`capabilities`). `OUTGOING_TRANSFER`
-/// and `FX_EXCHANGE` open `bank_connect().transfers()` and `fx()`.
+/// and `FX_EXCHANGE` open `bank_connect().transfers()` and `fx()`;
+/// `POS_ACQUIRING` opens `bank_connect().pos_accounts()`.
 pub mod bank_capability {
     pub const ACCOUNT_LIST: &str = "ACCOUNT_LIST";
     pub const BALANCE: &str = "BALANCE";
     pub const TRANSACTIONS: &str = "TRANSACTIONS";
     pub const OUTGOING_TRANSFER: &str = "OUTGOING_TRANSFER";
     pub const FX_EXCHANGE: &str = "FX_EXCHANGE";
+    /// The bank's merchant (POS) records are read
+    /// (`bank_connect().pos_accounts()`). Cannot be turned off.
+    pub const POS_ACQUIRING: &str = "POS_ACQUIRING";
     /// Every capability.
     pub const ALL: &[&str] = &[
         ACCOUNT_LIST,
@@ -115,6 +120,7 @@ pub mod bank_capability {
         TRANSACTIONS,
         OUTGOING_TRANSFER,
         FX_EXCHANGE,
+        POS_ACQUIRING,
     ];
 }
 
@@ -174,6 +180,53 @@ pub mod bank_transfer_rail {
     pub const ALL: &[&str] = &[INTERNAL, INTRABANK, FAST, EFT, UNKNOWN];
 }
 
+/// When a previewed transfer arrives (`transfers().preview`): `INSTANT`
+/// (own account, same bank, FAST) or `BANK_HOURS` (EFT).
+pub mod bank_transfer_arrival {
+    pub const INSTANT: &str = "INSTANT";
+    pub const BANK_HOURS: &str = "BANK_HOURS";
+    pub const UNKNOWN: &str = "UNKNOWN";
+    /// Every value.
+    pub const ALL: &[&str] = &[INSTANT, BANK_HOURS, UNKNOWN];
+}
+
+/// The receiving bank's FAST status in a route preview; `UNKNOWN` means EFT
+/// is used (safe default).
+pub mod bank_fast_status {
+    pub const ACTIVE: &str = "ACTIVE";
+    pub const NOT_PARTICIPANT: &str = "NOT_PARTICIPANT";
+    pub const OUT_OF_SERVICE: &str = "OUT_OF_SERVICE";
+    pub const UNKNOWN: &str = "UNKNOWN";
+    /// Every status.
+    pub const ALL: &[&str] = &[ACTIVE, NOT_PARTICIPANT, OUT_OF_SERVICE, UNKNOWN];
+}
+
+/// Machine codes in the `notes` of `transfers().preview`; they explain why a
+/// route was chosen. Treat an unlisted code as informational.
+pub mod bank_transfer_preview_note {
+    pub const OWN_ACCOUNT_INTERNAL: &str = "own_account_internal";
+    pub const OWN_ACCOUNT_OTHER_CONNECTION: &str = "own_account_other_connection";
+    pub const OWN_ACCOUNT_CURRENCY_MISMATCH: &str = "own_account_currency_mismatch";
+    pub const FAST_LIMIT_EXCEEDED: &str = "fast_limit_exceeded";
+    pub const FAST_RECEIVER_NOT_PARTICIPANT: &str = "fast_receiver_not_participant";
+    pub const FAST_RECEIVER_OUT_OF_SERVICE: &str = "fast_receiver_out_of_service";
+    pub const FAST_PARTICIPANTS_UNKNOWN: &str = "fast_participants_unknown";
+    pub const FAST_SENDER_IDENTITY_MISSING: &str = "fast_sender_identity_missing";
+    pub const EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED: &str = "eft_large_amount_description_required";
+    /// Every code.
+    pub const ALL: &[&str] = &[
+        OWN_ACCOUNT_INTERNAL,
+        OWN_ACCOUNT_OTHER_CONNECTION,
+        OWN_ACCOUNT_CURRENCY_MISMATCH,
+        FAST_LIMIT_EXCEEDED,
+        FAST_RECEIVER_NOT_PARTICIPANT,
+        FAST_RECEIVER_OUT_OF_SERVICE,
+        FAST_PARTICIPANTS_UNKNOWN,
+        FAST_SENDER_IDENTITY_MISSING,
+        EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED,
+    ];
+}
+
 /// Where a transfer or exchange order was started.
 pub mod bank_transfer_initiated_via {
     pub const PANEL: &str = "PANEL";
@@ -224,9 +277,123 @@ pub const BANK_TRANSFER_EVENT_TYPES: &[&str] = &[
     bank_transfer_events::RETURNED,
 ];
 
-/// Transfer and exchange routes: method, path, body fields, query fields
-/// and the `Idempotency-Key` rule. Every route is signed and needs
-/// `bank-connect:transfer` plus a key with an IP allowlist.
+/// Type of a POS transaction in the bank's records; the amount is positive,
+/// the direction comes from the type.
+pub mod bank_pos_transaction_type {
+    pub const SALE: &str = "SALE";
+    pub const INSTALLMENT_SALE: &str = "INSTALLMENT_SALE";
+    pub const REFUND: &str = "REFUND";
+    pub const VOID: &str = "VOID";
+    pub const PREAUTH_CLOSE: &str = "PREAUTH_CLOSE";
+    pub const BONUS_SALE: &str = "BONUS_SALE";
+    pub const OTHER: &str = "OTHER";
+    /// Every type.
+    pub const ALL: &[&str] = &[
+        SALE,
+        INSTALLMENT_SALE,
+        REFUND,
+        VOID,
+        PREAUTH_CLOSE,
+        BONUS_SALE,
+        OTHER,
+    ];
+}
+
+/// Channel of a POS transaction: `CARD_PRESENT`, `ECOMMERCE`, `MOTO` (mail or
+/// telephone order) or `UNKNOWN`.
+pub mod bank_pos_channel {
+    pub const CARD_PRESENT: &str = "CARD_PRESENT";
+    pub const ECOMMERCE: &str = "ECOMMERCE";
+    pub const MOTO: &str = "MOTO";
+    pub const UNKNOWN: &str = "UNKNOWN";
+    /// Every channel.
+    pub const ALL: &[&str] = &[CARD_PRESENT, ECOMMERCE, MOTO, UNKNOWN];
+}
+
+/// Source of a POS transaction row. `DAILY`: intraday (provisional).
+/// `END_OF_DAY`: the bank's final record. `FORWARD`: the forward value date
+/// list.
+pub mod bank_pos_transaction_source {
+    pub const DAILY: &str = "DAILY";
+    pub const END_OF_DAY: &str = "END_OF_DAY";
+    pub const FORWARD: &str = "FORWARD";
+    /// Every source.
+    pub const ALL: &[&str] = &[DAILY, END_OF_DAY, FORWARD];
+}
+
+/// Status of a POS account or terminal. `MISSING`: not in the bank's latest
+/// list; the record is kept.
+pub mod bank_pos_record_status {
+    pub const ACTIVE: &str = "ACTIVE";
+    pub const MISSING: &str = "MISSING";
+    /// Every status.
+    pub const ALL: &[&str] = &[ACTIVE, MISSING];
+}
+
+/// End-of-day read status of one POS account day (`get_day_summary`).
+pub mod bank_pos_day_status {
+    pub const PENDING: &str = "PENDING";
+    pub const COMPLETE: &str = "COMPLETE";
+    pub const FAILED: &str = "FAILED";
+    /// Every status.
+    pub const ALL: &[&str] = &[PENDING, COMPLETE, FAILED];
+}
+
+/// POS account webhook event types (product `BANK_CONNECT`, same signed
+/// envelope as every Lunixi webhook).
+pub mod bank_pos_events {
+    /// A POS account's day closed: the bank's end of day was read for the
+    /// first time (once per account and day, usually after 01:30 the next
+    /// day). Read the data with
+    /// [`BankPosDayClosed`](crate::BankPosDayClosed).
+    pub const DAY_CLOSED: &str = "bank_pos.day_closed";
+}
+/// Subscription pattern of every POS account event.
+pub const BANK_POS_EVENT_PATTERN: &str = "bank_pos.*";
+/// Every POS account event type.
+pub const BANK_POS_EVENT_TYPES: &[&str] = &[bank_pos_events::DAY_CLOSED];
+
+/// Query fields each POS account list accepts.
+pub const BANK_POS_FILTERS: &[(&str, &[&str])] = &[
+    ("listPosAccounts", &["limit", "cursor", "connectionId"]),
+    ("listPosTerminals", &["limit", "cursor"]),
+    (
+        "listPosTransactions",
+        &[
+            "limit",
+            "cursor",
+            "terminalId",
+            "from",
+            "to",
+            "type",
+            "cardBrand",
+            "minAmountMinor",
+            "maxAmountMinor",
+            "provisional",
+        ],
+    ),
+    (
+        "listPosStatement",
+        &["limit", "cursor", "terminalId", "from", "to"],
+    ),
+];
+/// Widest `from` … `to` window of one POS transaction request, in days.
+pub const BANK_POS_TRANSACTION_RANGE_MAX_DAYS: i64 = 92;
+/// `cardBrand` filter of POS transactions (VISA, MASTERCARD, TROY, AMEX; the
+/// gateway accepts 1–16 letters).
+pub const BANK_POS_CARD_BRAND_PATTERN: &str = r"^[A-Za-z]{1,16}$";
+
+/// The filters of one POS account list (`BANK_POS_FILTERS`).
+pub fn bank_pos_filters(route: &str) -> Option<&'static [&'static str]> {
+    BANK_POS_FILTERS
+        .iter()
+        .find(|(name, _)| *name == route)
+        .map(|(_, filters)| *filters)
+}
+
+/// Transfer, exchange and saved recipient routes: method, path, body
+/// fields, query fields and the `Idempotency-Key` rule. Every route is
+/// signed and needs `bank-connect:transfer` plus a key with an IP allowlist.
 pub const BANK_TRANSFER_ROUTES: &[Route] = &[
     Route::new(
         "listTransferPurposes",
@@ -234,11 +401,34 @@ pub const BANK_TRANSFER_ROUTES: &[Route] = &[
         "/api/v1/bank-connect/transfer-purposes",
     )
     .with_query(&["connectionId"]),
+    Route::new(
+        "previewTransfer",
+        "POST",
+        "/api/v1/bank-connect/transfers/preview",
+    )
+    .with_body(
+        &["accountId", "amountMinor"],
+        &[
+            "receiverIban",
+            "recipientId",
+            "receiverAccountId",
+            "currency",
+        ],
+    ),
     Route::new("createTransfer", "POST", "/api/v1/bank-connect/transfers")
         .with_key()
         .with_body(
-            &["accountId", "receiverIban", "receiverName", "amountMinor"],
-            &["currency", "paymentPurpose", "description"],
+            &["accountId", "amountMinor"],
+            &[
+                "receiverIban",
+                "recipientId",
+                "receiverAccountId",
+                "receiverName",
+                "currency",
+                "paymentPurpose",
+                "description",
+                "saveRecipient",
+            ],
         ),
     Route::new("listTransfers", "GET", "/api/v1/bank-connect/transfers").with_query(&[
         "limit",
@@ -268,7 +458,38 @@ pub const BANK_TRANSFER_ROUTES: &[Route] = &[
         "GET",
         "/api/v1/bank-connect/fx/orders/:orderId",
     ),
+    Route::new(
+        "listTransferRecipients",
+        "GET",
+        "/api/v1/bank-connect/transfer-recipients",
+    )
+    .with_query(&["limit", "cursor", "q"]),
+    Route::new(
+        "createTransferRecipient",
+        "POST",
+        "/api/v1/bank-connect/transfer-recipients",
+    )
+    .with_body(&["iban", "name"], &["nickname"]),
+    Route::new(
+        "updateTransferRecipient",
+        "PATCH",
+        "/api/v1/bank-connect/transfer-recipients/:recipientId",
+    )
+    .with_body(&[], &["name", "nickname"]),
+    Route::new(
+        "deleteTransferRecipient",
+        "DELETE",
+        "/api/v1/bank-connect/transfer-recipients/:recipientId",
+    ),
 ];
+
+/// The receiver of a transfer or a preview: exactly one of these fields.
+pub const BANK_TRANSFER_RECEIVER_FIELDS: &[&str] =
+    &["receiverIban", "recipientId", "receiverAccountId"];
+/// Longest saved recipient `nickname` (characters).
+pub const BANK_TRANSFER_RECIPIENT_NICKNAME_MAX: usize = 64;
+/// Longest `q` of `transfer_recipients().list` (characters).
+pub const BANK_TRANSFER_RECIPIENT_SEARCH_MAX: usize = 64;
 
 /// `Idempotency-Key` of transfers and exchange orders: 8–200 printable ASCII characters.
 pub const BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN: &str = r"^[\x21-\x7E]{8,200}$";

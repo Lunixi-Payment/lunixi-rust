@@ -186,8 +186,13 @@ pub mod payment_link_image_content_type {
     pub const ALL: &[&str] = &[PNG, JPEG, WEBP];
 }
 
+/// Fields a create body may carry besides [`PAYMENT_LINK_SPEC_FIELDS`]:
+/// `environment`. An update body does not take it. The routing pin of a link
+/// is `checkout.routing` (create and update).
+pub const PAYMENT_LINK_CREATE_ONLY_FIELDS: &[&str] = &["environment"];
+
 /// Every field of a payment-link definition, in the gateway's order. Create
-/// bodies carry only these (plus `environment`); update bodies only these
+/// bodies carry only these (plus [`PAYMENT_LINK_CREATE_ONLY_FIELDS`]); update bodies only these
 /// (minus [`PAYMENT_LINK_IMMUTABLE_FIELDS`]) plus `expectedRowVersion`.
 pub const PAYMENT_LINK_SPEC_FIELDS: &[&str] = &[
     "usage",
@@ -454,6 +459,23 @@ impl CreatePaymentLinkRequest {
     pub fn with_environment(self, value: &str) -> Self {
         self.set("environment", json!(value))
     }
+    /// Pins every payment of the link to a provider and/or one of your
+    /// connections, sent as `checkout.routing`; the payment page never shows
+    /// it. An update changes it with the whole `checkout`. The connection must
+    /// be in the link's environment (otherwise 400
+    /// `payment.routing.pin_mismatch`, `details.mismatch` `ENVIRONMENT`). A
+    /// target in maintenance or inactive does not stop the link: a `STRICT`
+    /// pin is checked when the buyer pays.
+    pub fn with_routing(self, routing: &crate::RoutingPin) -> Self {
+        let mut checkout = self
+            .fields
+            .get("checkout")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        checkout["routing"] = to_value(routing);
+        self.set("checkout", checkout)
+    }
     /// Upper bound of an `OPEN` amount.
     pub fn with_max_amount_minor(self, value: &str) -> Self {
         self.set("maxAmountMinor", json!(value))
@@ -573,6 +595,14 @@ impl CreatePaymentLinkRequest {
             counts.sort_unstable();
             checkout["enabledInstallments"] = json!(counts);
         }
+        if let Some(routing) = self
+            .fields
+            .get("checkout")
+            .and_then(|current| current.get("routing"))
+            .filter(|routing| !routing.is_null())
+        {
+            checkout["routing"] = routing.clone();
+        }
         self.set("checkout", checkout)
     }
     /// Your reference.
@@ -631,7 +661,11 @@ impl PaymentLinkBody for CreatePaymentLinkRequest {
     fn to_body(&self) -> Result<Value> {
         validate_link_fields(&self.fields, true)?;
         let mut body = Map::new();
-        for key in std::iter::once("environment").chain(PAYMENT_LINK_SPEC_FIELDS.iter().copied()) {
+        for key in PAYMENT_LINK_CREATE_ONLY_FIELDS
+            .iter()
+            .chain(PAYMENT_LINK_SPEC_FIELDS.iter())
+            .copied()
+        {
             if let Some(value) = self.fields.get(key) {
                 body.insert(key.into(), value.clone());
             }
@@ -698,8 +732,8 @@ fn string_list(value: &Value, field: &'static str) -> Result<()> {
 /// Field rules shared by create (`create`) and update bodies.
 fn validate_link_fields(fields: &Map<String, Value>, create: bool) -> Result<()> {
     for key in fields.keys() {
-        let known =
-            PAYMENT_LINK_SPEC_FIELDS.contains(&key.as_str()) || (create && key == "environment");
+        let known = PAYMENT_LINK_SPEC_FIELDS.contains(&key.as_str())
+            || (create && PAYMENT_LINK_CREATE_ONLY_FIELDS.contains(&key.as_str()));
         if !known {
             return Err(Error::Invalid("unknown payment link field"));
         }
@@ -708,6 +742,10 @@ fn validate_link_fields(fields: &Map<String, Value>, create: bool) -> Result<()>
                 "usage, amountMode and currency are fixed at creation",
             ));
         }
+    }
+    // A link's routing pin is `checkout.routing` (not a top-level link field).
+    if let Some(checkout) = fields.get("checkout").filter(|value| value.is_object()) {
+        crate::routing_pin::validate_routing_field(checkout, None, None)?;
     }
     if create {
         for key in ["usage", "amountMode", "currency", "title"] {

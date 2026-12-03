@@ -132,8 +132,19 @@ pub mod subscription_events {
     pub const PENDING_CHANGE_APPLIED: &str = "subscription.pending_change_applied";
     pub const PAYMENT_CARD_SWAPPED: &str = "subscription.payment_card_swapped";
     pub const PAYMENT_METHOD_LOST: &str = "subscription.payment_method_lost";
+    /// A charge stopped because of the subscription's routing pin (a
+    /// `STRICT` target cannot take it); read it with
+    /// [`SubscriptionRoutingPinBlocked::from_event`](crate::SubscriptionRoutingPinBlocked::from_event).
+    /// The subscription waits in `PAST_DUE` (not canceled, not `UNPAID`) and
+    /// the invoice is not retried automatically: change the pin with
+    /// `update_routing` (the open invoice is charged again in the next retry
+    /// round) or, once the connection is fixed, retry the invoice. Sent once
+    /// per block.
+    pub const ROUTING_PIN_BLOCKED: &str = "subscription.routing_pin_blocked";
     pub const INVOICE_CREATED: &str = "invoice.created";
     pub const INVOICE_PAID: &str = "invoice.paid";
+    /// `data.retryable: false` (with `nextRetryAt: null`): the charge stopped
+    /// because of the routing pin and is not retried automatically.
     pub const INVOICE_PAYMENT_FAILED: &str = "invoice.payment_failed";
     pub const INVOICE_VOIDED: &str = "invoice.voided";
     pub const CARD_ADDED: &str = "card.added";
@@ -157,6 +168,7 @@ pub mod subscription_events {
         PENDING_CHANGE_APPLIED,
         PAYMENT_CARD_SWAPPED,
         PAYMENT_METHOD_LOST,
+        ROUTING_PIN_BLOCKED,
         INVOICE_CREATED,
         INVOICE_PAID,
         INVOICE_PAYMENT_FAILED,
@@ -184,6 +196,25 @@ pub const SUBSCRIPTION_BILLING_RULE_FIELDS: &[&str] = &[
     "count",
 ];
 
+/// Fields of a subscription's `routing` (only on a subscription with a pin):
+/// `requested` (the pin; a field not given is `null`) and `blocked`
+/// ([`SUBSCRIPTION_ROUTING_BLOCK_FIELDS`], or `null`).
+pub const SUBSCRIPTION_ROUTING_FIELDS: &[&str] = &["requested", "blocked"];
+
+/// Fields of `routing.blocked`: `code` (`payment.routing.*`), `reason` and
+/// `at` (ISO 8601).
+pub const SUBSCRIPTION_ROUTING_BLOCK_FIELDS: &[&str] = &["code", "reason", "at"];
+
+/// Fields of the `subscription.routing_pin_blocked` event `data`.
+pub const SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS: &[&str] = &[
+    "subscriptionId",
+    "invoiceId",
+    "routing",
+    "code",
+    "reason",
+    "blockedAt",
+];
+
 const fn get(name: &'static str, path: &'static str) -> Route {
     Route::new(name, "GET", path)
 }
@@ -209,6 +240,7 @@ pub const SUBSCRIPTION_ROUTES: &[Route] = &[
                 "billingCycleAnchorOverride",
                 "skipTrial",
                 "metadata",
+                "routing",
             ],
         ),
     get("get", "/api/v1/subscriptions/subscriptions/:subscriptionId"),
@@ -243,6 +275,13 @@ pub const SUBSCRIPTION_ROUTES: &[Route] = &[
     )
     .with_optional_key()
     .with_body(&["newPlanId"], &["behavior", "reason", "idempotencyKey"]),
+    // `routing: null` removes the pin; the key is required (an empty body is 400).
+    Route::new(
+        "updateRouting",
+        "POST",
+        "/api/v1/subscriptions/subscriptions/:subscriptionId/routing",
+    )
+    .with_body(&["routing"], &["reason"]),
     get(
         "auditLogs",
         "/api/v1/subscriptions/subscriptions/:subscriptionId/audit-logs",

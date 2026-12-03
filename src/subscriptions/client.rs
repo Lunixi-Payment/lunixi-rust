@@ -124,10 +124,13 @@ impl Subscriptions<'_> {
     /// Creates a subscription (`POST /subscriptions`): `customerId`,
     /// `planId`, `paymentCardId?`, `paymentMethodId?`, `collectionMethod?`
     /// ([`subscription_collection_method`](crate::subscription_collection_method)),
-    /// `startsAt?`, `chargeOnCreate?`, `skipTrial?`, `metadata?` …. The
+    /// `startsAt?`, `chargeOnCreate?`, `skipTrial?`, `metadata?`, `routing?` …. The
     /// `Idempotency-Key` is required: the argument or the request's own
     /// `idempotencyKey` (both given, they must agree); it is also sent in
-    /// the body.
+    /// the body. `routing` ([`RoutingPin`](crate::RoutingPin) as JSON) is
+    /// stored on the subscription and sent with every period charge and
+    /// retry; these charges have no 3D Secure step, so a `STRICT` target that
+    /// needs it answers 422 `payment.routing.pin_not_eligible`.
     pub async fn create(&self, request: &Value, idempotency_key: Option<&str>) -> Result<Value> {
         let mut body =
             object_or_empty(request, "subscription create request must be a JSON object")?;
@@ -146,6 +149,7 @@ impl Subscriptions<'_> {
         }
         object_member(&body, "metadata", "metadata must be a JSON object")?;
         let body = Value::Object(body);
+        crate::routing_pin::validate_routing_field(&body, None, None)?;
         let request = RouteCall {
             body: Some(&body),
             key: key.as_deref(),
@@ -233,6 +237,43 @@ impl Subscriptions<'_> {
             ..RouteCall::default()
         };
         entity(self.client, "changePlan", request).await
+    }
+    /// Changes the routing pin of the subscription's charges
+    /// (`POST …/subscriptions/{id}/routing`). `None` removes the pin (normal
+    /// routing); `reason` (at most 500 characters) goes to the audit trail.
+    /// The block mark is cleared and an open invoice held by the old pin is
+    /// charged again in the next retry round. Answers the subscription; read
+    /// its pin with [`SubscriptionRouting::from_data`](crate::SubscriptionRouting::from_data).
+    pub async fn update_routing(
+        &self,
+        subscription_id: &str,
+        routing: Option<&crate::RoutingPin>,
+        reason: Option<&str>,
+    ) -> Result<Value> {
+        let mut body = serde_json::Map::new();
+        let pin = match routing {
+            Some(pin) => {
+                pin.validate()?;
+                serde_json::to_value(pin)
+                    .map_err(|_| Error::Invalid("routing must be a routing pin"))?
+            }
+            None => Value::Null,
+        };
+        body.insert("routing".to_owned(), pin);
+        if let Some(reason) = reason.filter(|reason| !reason.is_empty()) {
+            if reason.encode_utf16().count() > 500 {
+                return Err(Error::Invalid("reason must be at most 500 characters"));
+            }
+            body.insert("reason".to_owned(), Value::from(reason));
+        }
+        let body = Value::Object(body);
+        let request = RouteCall {
+            params: &[subscription_id],
+            body: Some(&body),
+            null_fields: &["routing"],
+            ..RouteCall::default()
+        };
+        entity(self.client, "updateRouting", request).await
     }
     /// Audit trail of a subscription; filters `limit`, `pageToken`.
     pub async fn audit_logs(&self, subscription_id: &str, filters: &Value) -> Result<CursorPage> {

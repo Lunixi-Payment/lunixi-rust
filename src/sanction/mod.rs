@@ -6,4 +6,5 @@ mod client;
 mod values;
 
 pub use client::Sanction;
+pub(crate) use client::{is_screening_path, valid_screening_key};
 pub use values::*;

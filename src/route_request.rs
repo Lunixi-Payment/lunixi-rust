@@ -35,6 +35,9 @@ pub(crate) struct RouteCall<'v> {
     pub(crate) body: Option<&'v Value>,
     /// The `Idempotency-Key`.
     pub(crate) key: Option<&'v str>,
+    /// Body fields sent as an explicit JSON `null` when given as `null`
+    /// (other `null` fields are left out); a required one is then present.
+    pub(crate) null_fields: &'v [&'v str],
 }
 
 /// Sends one route of `table` after checking the call against it.
@@ -51,7 +54,7 @@ pub(crate) async fn send_route(
         Some(query) => route_filters(route, query)?,
         None => (Map::new(), vec![]),
     };
-    let body = route_body(route, call.body)?;
+    let body = route_body(route, call.body, call.null_fields)?;
     let money = crate::money::wire_money_route(route.path);
     if money
         && (!body.as_ref().is_none_or(crate::money::wire_money_ok)
@@ -122,7 +125,7 @@ fn route_filters(route: &Route, filters: &Value) -> Result<Filters> {
     Ok((given, pairs))
 }
 
-fn route_body(route: &Route, body: Option<&Value>) -> Result<Option<Value>> {
+fn route_body(route: &Route, body: Option<&Value>, null_fields: &[&str]) -> Result<Option<Value>> {
     let given = body.filter(|body| !body.is_null());
     let empty = Value::Object(Map::new());
     if !route.required.is_empty() || !route.optional.is_empty() {
@@ -130,7 +133,21 @@ fn route_body(route: &Route, body: Option<&Value>) -> Result<Option<Value>> {
             given.unwrap_or(&empty),
             "request body must be a JSON object",
         )?;
-        let plain = check_fields(object, route.required, route.optional)?;
+        let explicit_null: Vec<&str> = null_fields
+            .iter()
+            .copied()
+            .filter(|field| object.get(*field).is_some_and(Value::is_null))
+            .collect();
+        let required: Vec<&str> = route
+            .required
+            .iter()
+            .copied()
+            .filter(|field| !explicit_null.contains(field))
+            .collect();
+        let mut plain = check_fields(object, &required, route.optional)?;
+        for field in explicit_null {
+            plain.insert(field.to_owned(), Value::Null);
+        }
         return Ok((!(route.optional_body && plain.is_empty())).then_some(Value::Object(plain)));
     }
     if route.free_body {
@@ -416,15 +433,21 @@ mod tests {
         let fields = Route::new("a", "POST", "/x")
             .with_body(&[], &["reason"])
             .with_optional_body();
-        assert_eq!(route_body(&fields, None).ok(), Some(None));
-        assert!(route_body(&fields, Some(&json!({"other": 1}))).is_err());
+        assert_eq!(route_body(&fields, None, &[]).ok(), Some(None));
+        assert!(route_body(&fields, Some(&json!({"other": 1})), &[]).is_err());
         let free = Route::new("b", "PATCH", "/x").with_free_body();
         assert_eq!(
-            route_body(&free, Some(&json!({"a": 1, "b": null}))).ok(),
+            route_body(&free, Some(&json!({"a": 1, "b": null})), &[]).ok(),
             Some(Some(json!({"a": 1})))
         );
         let bare = Route::new("c", "POST", "/x");
-        assert!(route_body(&bare, Some(&json!({}))).is_err());
-        assert_eq!(route_body(&bare, Some(&Value::Null)).ok(), Some(None));
+        assert!(route_body(&bare, Some(&json!({})), &[]).is_err());
+        assert_eq!(route_body(&bare, Some(&Value::Null), &[]).ok(), Some(None));
+        let pin = Route::new("d", "POST", "/x").with_body(&["routing"], &["reason"]);
+        assert_eq!(
+            route_body(&pin, Some(&json!({"routing": null})), &["routing"]).ok(),
+            Some(Some(json!({"routing": null})))
+        );
+        assert!(route_body(&pin, Some(&json!({"routing": null})), &[]).is_err());
     }
 }

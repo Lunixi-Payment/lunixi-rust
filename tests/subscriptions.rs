@@ -19,7 +19,7 @@ fn ok(_: usize, _: &Incoming) -> Reply {
 
 #[test]
 fn route_table_and_helpers() {
-    assert_eq!(SUBSCRIPTION_ROUTES.len(), 63);
+    assert_eq!(SUBSCRIPTION_ROUTES.len(), 64);
     assert!(SUBSCRIPTION_ROUTES.iter().all(|route| !route.step_up));
     let create = SUBSCRIPTION_ROUTES
         .iter()

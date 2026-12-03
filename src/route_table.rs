@@ -374,6 +374,8 @@ pub(crate) fn key_rule(path: &str) -> fn(&str) -> bool {
         valid_printable_key
     } else if under(path, "/api/v1/wallet") {
         valid_wallet_key
+    } else if crate::sanction::is_screening_path(path) {
+        crate::sanction::valid_screening_key
     } else if [
         "/api/v1/subscriptions",
         "/api/v1/kyc",

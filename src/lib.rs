@@ -30,31 +30,40 @@ mod promissory_note;
 mod reference;
 mod route_request;
 mod route_table;
+mod routing_pin;
 mod sanction;
 mod split_payment;
 mod subscriptions;
 mod timestamp;
+mod uk_claim;
 mod wallet;
 mod webhook;
 
 pub use bank_connect::{
     BANK_CONNECT_BOOKED_RANGE_MAX_DAYS, BANK_CONNECT_EVENT_PATTERN, BANK_CONNECT_EVENT_TYPES,
     BANK_CONNECT_FILTERS, BANK_CONNECT_MAX_ACCOUNT_FILTER, BANK_CONNECT_MAX_LIMIT,
-    BANK_TRANSFER_DESCRIPTION_MAX, BANK_TRANSFER_EVENT_PATTERN, BANK_TRANSFER_EVENT_TYPES,
-    BANK_TRANSFER_IBAN_MAX, BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN,
-    BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN, BANK_TRANSFER_RECEIVER_NAME_MAX,
-    BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_ROUTES, BankAccountTransactionReceived,
-    BankConnect, BankConnectFx, BankConnectTransfers, BankTransferWebhookData, bank_account_status,
+    BANK_POS_CARD_BRAND_PATTERN, BANK_POS_EVENT_PATTERN, BANK_POS_EVENT_TYPES, BANK_POS_FILTERS,
+    BANK_POS_TRANSACTION_RANGE_MAX_DAYS, BANK_TRANSFER_DESCRIPTION_MAX,
+    BANK_TRANSFER_EVENT_PATTERN, BANK_TRANSFER_EVENT_TYPES, BANK_TRANSFER_IBAN_MAX,
+    BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN, BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN,
+    BANK_TRANSFER_RECEIVER_FIELDS, BANK_TRANSFER_RECEIVER_NAME_MAX,
+    BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_RECIPIENT_NICKNAME_MAX,
+    BANK_TRANSFER_RECIPIENT_SEARCH_MAX, BANK_TRANSFER_ROUTES, BankAccountTransactionReceived,
+    BankConnect, BankConnectFx, BankConnectPosAccounts, BankConnectTransferRecipients,
+    BankConnectTransfers, BankPosDayClosed, BankTransferWebhookData, bank_account_status,
     bank_availability, bank_capability, bank_connect_events, bank_connect_filters,
-    bank_connection_status, bank_fx_order_status, bank_fx_requested_side, bank_sync_status,
-    bank_transaction_direction, bank_transaction_type, bank_transfer_events,
-    bank_transfer_initiated_via, bank_transfer_rail, bank_transfer_status,
+    bank_connection_status, bank_fast_status, bank_fx_order_status, bank_fx_requested_side,
+    bank_pos_channel, bank_pos_day_status, bank_pos_events, bank_pos_filters,
+    bank_pos_record_status, bank_pos_transaction_source, bank_pos_transaction_type,
+    bank_sync_status, bank_transaction_direction, bank_transaction_type, bank_transfer_arrival,
+    bank_transfer_events, bank_transfer_initiated_via, bank_transfer_preview_note,
+    bank_transfer_rail, bank_transfer_status,
 };
 pub use canonical::{canonical_json, canonical_request, digest, parse_json_strict};
 pub use cards::{InstallmentOptionsRequest, StoreCardRequest};
 pub use client::{Client, Config, Method, Request, Response};
 pub use error::{Error, Result};
-pub use fraud::{FRAUD_EVENT_BATCH_LIMIT, Fraud};
+pub use fraud::{FRAUD_EVENT_BATCH_LIMIT, FRAUD_EVENT_TYPES, Fraud, FraudUkClaims, fraud_events};
 pub use identity::{
     IDENTITY_ANALYZE_FIELDS, IDENTITY_ROUTES, Identity, identity_link_reasons,
     is_identity_device_shared,
@@ -93,18 +102,19 @@ pub use order_details::{
 };
 pub use payment_link::{
     CreatePaymentLinkRequest, PAYMENT_LINK_ACTIONS, PAYMENT_LINK_ATTEMPT_LIST_FILTERS,
-    PAYMENT_LINK_BUYER_FIELDS, PAYMENT_LINK_IMMUTABLE_FIELDS, PAYMENT_LINK_LIST_FILTERS,
-    PAYMENT_LINK_PAYMENT_LIST_FILTERS, PAYMENT_LINK_QR_MAX_SIZE, PAYMENT_LINK_QR_MIN_SIZE,
-    PAYMENT_LINK_SPEC_FIELDS, PAYMENT_LINK_TIME_FIELDS, PaymentLinkActionOptions, PaymentLinkBody,
-    PaymentLinkCustomField, PaymentLinkImageUpload, PaymentLinkItem, PaymentLinkSendRequest,
-    PaymentLinks, buyer_field_requirement, custom_field_type, payment_link_amount_mode,
-    payment_link_attempt_state, payment_link_button_label, payment_link_delivery_channel,
-    payment_link_environment, payment_link_image_content_type, payment_link_locale,
-    payment_link_qr_format, payment_link_state, payment_link_usage,
+    PAYMENT_LINK_BUYER_FIELDS, PAYMENT_LINK_CREATE_ONLY_FIELDS, PAYMENT_LINK_IMMUTABLE_FIELDS,
+    PAYMENT_LINK_LIST_FILTERS, PAYMENT_LINK_PAYMENT_LIST_FILTERS, PAYMENT_LINK_QR_MAX_SIZE,
+    PAYMENT_LINK_QR_MIN_SIZE, PAYMENT_LINK_SPEC_FIELDS, PAYMENT_LINK_TIME_FIELDS,
+    PaymentLinkActionOptions, PaymentLinkBody, PaymentLinkCustomField, PaymentLinkImageUpload,
+    PaymentLinkItem, PaymentLinkSendRequest, PaymentLinks, buyer_field_requirement,
+    custom_field_type, payment_link_amount_mode, payment_link_attempt_state,
+    payment_link_button_label, payment_link_delivery_channel, payment_link_environment,
+    payment_link_image_content_type, payment_link_locale, payment_link_qr_format,
+    payment_link_state, payment_link_usage,
 };
 pub use payments::{
     Address, BasketItem, Buyer, IntentRequest, MAX_ENABLED_INSTALLMENT, MAX_SAFE_INTEGER,
-    MIN_ENABLED_INSTALLMENT, Payments,
+    MIN_ENABLED_INSTALLMENT, Payments, payment_pending_action,
 };
 pub use physical_pos::{
     PHYSICAL_POS_CARD_DATA_KEY_RULE, PHYSICAL_POS_EVENT_PATTERN, PHYSICAL_POS_EVENT_TYPES,
@@ -121,21 +131,38 @@ pub use physical_pos::{
     physical_pos_payment_status, physical_pos_request_fields, physical_pos_reversal_status,
 };
 pub use route_table::{CursorPage, NestedFields, Route};
+pub use routing_pin::{
+    PAYMENT_CONNECTION_FIELDS, PAYMENT_CONNECTION_STATUS_CHANGED_FIELDS, PaymentConnection,
+    PaymentConnectionStatusChanged, PaymentConnections, ROUTING_PIN_FIELDS,
+    ROUTING_PIN_RESULT_FIELDS, RoutingPin, RoutingPinResult, payment_connection_environment,
+    payment_connection_events, payment_connection_status, routing_pin_error_code,
+    routing_pin_mismatch, routing_pin_mode, routing_pin_outcome, routing_pin_reason,
+};
 pub use sanction::{
-    SANCTION_NESTED_FIELDS, SANCTION_ROUTES, SANCTION_VALUE_SETS, Sanction, is_clear_screening,
-    sanction_coverage_status, sanction_events, sanction_hit_type, sanction_risk_domain,
-    sanction_screen_mode, sanction_subject_type, sanction_wallet_screen_mode,
+    SANCTION_ACTOR_ROUTES, SANCTION_NESTED_FIELDS, SANCTION_ROUTES, SANCTION_VALUE_SETS, Sanction,
+    is_clear_screening, sanction_batch_report_format, sanction_batch_status,
+    sanction_coverage_reason, sanction_coverage_status, sanction_events, sanction_hit_type,
+    sanction_jurisdiction_list_code, sanction_jurisdiction_risk_effect,
+    sanction_jurisdiction_risk_status, sanction_risk_domain, sanction_screen_mode,
+    sanction_subject_type, sanction_wallet_screen_mode, sanction_website_match_type,
 };
 pub use subscriptions::{
     SUBSCRIPTION_ACTIVE_STATES, SUBSCRIPTION_BILLING_RULE_FIELDS, SUBSCRIPTION_EVENT_TYPES,
-    SUBSCRIPTION_PORTAL_HOSTED_BASE, SUBSCRIPTION_ROUTES, SUBSCRIPTION_TERMINAL_STATES,
-    SubscriptionAddons, SubscriptionCards, SubscriptionCustomers, SubscriptionFeatures,
-    SubscriptionInvoices, SubscriptionPlans, SubscriptionPortal, SubscriptionProducts,
-    SubscriptionUsage, Subscriptions, is_subscription_active, is_subscription_terminal,
+    SUBSCRIPTION_PORTAL_HOSTED_BASE, SUBSCRIPTION_ROUTES, SUBSCRIPTION_ROUTING_BLOCK_FIELDS,
+    SUBSCRIPTION_ROUTING_FIELDS, SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS,
+    SUBSCRIPTION_TERMINAL_STATES, SubscriptionAddons, SubscriptionCards, SubscriptionCustomers,
+    SubscriptionFeatures, SubscriptionInvoices, SubscriptionPlans, SubscriptionPortal,
+    SubscriptionProducts, SubscriptionRouting, SubscriptionRoutingPinBlocked, SubscriptionUsage,
+    Subscriptions, is_subscription_active, is_subscription_terminal,
     subscription_billing_frequency, subscription_card_verification_mode,
     subscription_collection_method, subscription_customer_error_code, subscription_events,
     subscription_invoice_status, subscription_plan_change_behavior, subscription_portal_sdk_mode,
     subscription_portal_url, subscription_status,
+};
+pub use uk_claim::{
+    UK_CLAIM_DEADLINE_KINDS, UK_CLAIM_FIELDS, UK_CLAIM_MAX_LINKED_CLAIMS, UK_CLAIM_MAX_PAYMENTS,
+    UK_CLAIM_PAYER_TYPES, UK_CLAIM_PAYMENT_FIELDS, UK_CLAIM_REPORTED_BY, UK_CLAIM_ROLES,
+    UK_CLAIM_SCAM_TYPES, UK_CLAIM_SCHEMES,
 };
 pub use wallet::{
     WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS, WALLET_AMOUNT_PATTERN,

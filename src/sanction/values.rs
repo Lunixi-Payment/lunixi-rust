@@ -68,6 +68,72 @@ pub mod sanction_hit_type {
     pub const ALL: &[&str] = &[EXACT, PROBABLE, POSSIBLE];
 }
 
+/// Why a screening's coverage is not `COMPLETE` (`coverageReasons`).
+/// `JURISDICTION_LISTS_UNAVAILABLE` is informational: the country risk lists
+/// could not be read, so the country was not assessed; the name result and
+/// `coverageStatus` are unchanged.
+pub mod sanction_coverage_reason {
+    pub const NO_APPLICABLE_DOMAIN: &str = "NO_APPLICABLE_DOMAIN";
+    pub const DOMAIN_NOT_PUBLISHED: &str = "DOMAIN_NOT_PUBLISHED";
+    pub const DATASET_NOT_PUBLISHED: &str = "DATASET_NOT_PUBLISHED";
+    pub const JURISDICTION_LISTS_UNAVAILABLE: &str = "JURISDICTION_LISTS_UNAVAILABLE";
+    /// Every reason.
+    pub const ALL: &[&str] = &[
+        NO_APPLICABLE_DOMAIN,
+        DOMAIN_NOT_PUBLISHED,
+        DATASET_NOT_PUBLISHED,
+        JURISDICTION_LISTS_UNAVAILABLE,
+    ];
+}
+
+/// Country risk lists of name screening (`jurisdictionRisk`). The subject's
+/// countries (`country`, `nationality`, `residenceCountry`,
+/// `registrationCountry`) are compared with each list one by one.
+/// `FATF_CALL_FOR_ACTION` (effect `REVIEW`) turns an allow into a review;
+/// `FATF_INCREASED_MONITORING` and `EU_HIGH_RISK_THIRD_COUNTRIES` (EU
+/// Delegated Regulation 2016/1675) are information only (`INFO`). A country
+/// never blocks on its own.
+pub mod sanction_jurisdiction_list_code {
+    pub const FATF_CALL_FOR_ACTION: &str = "FATF_CALL_FOR_ACTION";
+    pub const FATF_INCREASED_MONITORING: &str = "FATF_INCREASED_MONITORING";
+    pub const EU_HIGH_RISK_THIRD_COUNTRIES: &str = "EU_HIGH_RISK_THIRD_COUNTRIES";
+    /// Every list.
+    pub const ALL: &[&str] = &[
+        FATF_CALL_FOR_ACTION,
+        FATF_INCREASED_MONITORING,
+        EU_HIGH_RISK_THIRD_COUNTRIES,
+    ];
+}
+
+/// Effect of a country risk match; `jurisdictionRisk.effect` is the
+/// strongest, `NONE` without a match.
+pub mod sanction_jurisdiction_risk_effect {
+    pub const REVIEW: &str = "REVIEW";
+    pub const INFO: &str = "INFO";
+    pub const NONE: &str = "NONE";
+    /// Every effect.
+    pub const ALL: &[&str] = &[REVIEW, INFO, NONE];
+}
+
+/// `jurisdictionRisk.status`: `ASSESSED` (a country was compared),
+/// `NO_COUNTRY` (none was given), `UNAVAILABLE` (the lists were not read).
+pub mod sanction_jurisdiction_risk_status {
+    pub const ASSESSED: &str = "ASSESSED";
+    pub const NO_COUNTRY: &str = "NO_COUNTRY";
+    pub const UNAVAILABLE: &str = "UNAVAILABLE";
+    /// Every status.
+    pub const ALL: &[&str] = &[ASSESSED, NO_COUNTRY, UNAVAILABLE];
+}
+
+/// Why a website hit matched (`hits[].matchType`): the listed host itself
+/// (`EXACT_HOST`, score 100) or a subdomain of it (`PARENT_DOMAIN`, score 80).
+pub mod sanction_website_match_type {
+    pub const EXACT_HOST: &str = "EXACT_HOST";
+    pub const PARENT_DOMAIN: &str = "PARENT_DOMAIN";
+    /// Every match type.
+    pub const ALL: &[&str] = &[EXACT_HOST, PARENT_DOMAIN];
+}
+
 /// Screening webhook event types (same signed envelope as every Lunixi
 /// webhook). They also fire from KYC's AML screening: reconcile by the
 /// carried customer or session reference.
@@ -76,13 +142,66 @@ pub mod sanction_events {
     pub const FALSE_POSITIVE_CLEARED: &str = "screening.false_positive.cleared";
     pub const MONITORING_ALERT_CREATED: &str = "ongoing_monitoring.alert.created";
     pub const MONITORING_CLEAR: &str = "ongoing_monitoring.clear";
+    /// A bulk screening job finished (`batchId`, `status`, `counts`,
+    /// `scopeHash`, `resultsSha256`, `startedAt`, `finishedAt`, `expiresAt`);
+    /// the event id is `<type>:<batchId>`.
+    pub const BATCH_SCREENING_COMPLETED: &str = "sanction.batch_screening.completed";
+    /// A bulk screening job failed: the completed payload plus `failureCode`.
+    pub const BATCH_SCREENING_FAILED: &str = "sanction.batch_screening.failed";
+    /// A bulk screening job was erased (`batchId`, `erasedAt`, `certificateSha256`).
+    pub const BATCH_SCREENING_ERASED: &str = "sanction.batch_screening.erased";
+    /// A monitored subject's country was added to the FATF call-for-action
+    /// list (`monitoredEntityId`, `externalCustomerId`, `subjectName`,
+    /// `fields`, `country`, `listCode`, `listName`, `listDate`,
+    /// `listVersionId`, `screeningRequestId`, `detectedAt`, `caseId`,
+    /// `severity`).
+    pub const MONITORING_JURISDICTION_RISK_FOUND: &str =
+        "sanction.monitoring.jurisdiction_risk_found";
     /// Every event type.
     pub const ALL: &[&str] = &[
         MATCH_DETECTED,
         FALSE_POSITIVE_CLEARED,
         MONITORING_ALERT_CREATED,
         MONITORING_CLEAR,
+        BATCH_SCREENING_COMPLETED,
+        BATCH_SCREENING_FAILED,
+        BATCH_SCREENING_ERASED,
+        MONITORING_JURISDICTION_RISK_FOUND,
     ];
+}
+
+/// Bulk screening job states: `DRAFT → UPLOADED → VALIDATING → VALIDATED →
+/// QUEUED → RUNNING → REPORTING → COMPLETED`, or `FAILED` (`failureCode`),
+/// `CANCELLED`, `ERASED`.
+pub mod sanction_batch_status {
+    pub const DRAFT: &str = "DRAFT";
+    pub const UPLOADED: &str = "UPLOADED";
+    pub const VALIDATING: &str = "VALIDATING";
+    pub const VALIDATED: &str = "VALIDATED";
+    pub const QUEUED: &str = "QUEUED";
+    pub const RUNNING: &str = "RUNNING";
+    pub const REPORTING: &str = "REPORTING";
+    pub const COMPLETED: &str = "COMPLETED";
+    pub const FAILED: &str = "FAILED";
+    pub const CANCELLED: &str = "CANCELLED";
+    pub const ERASED: &str = "ERASED";
+    /// Every state, in wire order.
+    pub const ALL: &[&str] = &[
+        DRAFT, UPLOADED, VALIDATING, VALIDATED, QUEUED, RUNNING, REPORTING, COMPLETED, FAILED,
+        CANCELLED, ERASED,
+    ];
+}
+
+/// Bulk screening report formats; `PDF` takes the language from `lang`,
+/// then Turkish.
+pub mod sanction_batch_report_format {
+    pub const PDF: &str = "pdf";
+    pub const PDF_TR: &str = "pdf_tr";
+    pub const PDF_EN: &str = "pdf_en";
+    pub const XLSX: &str = "xlsx";
+    pub const CSV: &str = "csv";
+    /// Every format, in wire order.
+    pub const ALL: &[&str] = &[PDF, PDF_TR, PDF_EN, XLSX, CSV];
 }
 
 const PAGE: &[&str] = &["limit", "cursor"];
@@ -105,11 +224,21 @@ pub const SANCTION_ROUTES: &[Route] = &[
                 "mode",
                 "threshold",
                 "customerReference",
+                "nationality",
+                "residenceCountry",
+                "registrationCountry",
             ],
         ),
     Route::new("screenWallet", "POST", "/api/v1/sanction/screening/wallet")
         .with_screening()
         .with_body(&["walletAddress"], &["chain", "mode", "customerReference"]),
+    Route::new(
+        "screenWebsite",
+        "POST",
+        "/api/v1/sanction/screening/website",
+    )
+    .with_screening()
+    .with_body(&["website"], &["customerReference"]),
     Route::new(
         "screenAccount",
         "POST",
@@ -271,6 +400,117 @@ pub const SANCTION_ROUTES: &[Route] = &[
     .with_query(&["depth", "entityIds"]),
     // Your own deny list (read; adding an entry is not an API-key route)
     Route::new("listBlacklistEntries", "GET", "/api/v1/sanction/blacklist").with_query(PAGE),
+    // Bulk screening: writes need sanction:batch_screen and X-Actor-Id
+    // (SANCTION_ACTOR_ROUTES), reads sanction:batch_view.
+    Route::new("listCatalog", "GET", "/api/v1/sanction/lists").with_query(&["riskDomain"]),
+    Route::new("createBatch", "POST", "/api/v1/sanction/batches")
+        .with_key()
+        .with_body(
+            &["name"],
+            &[
+                "retentionDays",
+                "defaultSubjectType",
+                "listScope",
+                "headlineGroups",
+            ],
+        ),
+    Route::new(
+        "createBatchUploadSession",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/upload-session",
+    )
+    .with_body(&["fileName", "contentType", "bytes", "sha256"], &[]),
+    Route::new(
+        "completeBatchUpload",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/upload-complete",
+    )
+    .with_body(&["uploadId", "parts"], &[]),
+    Route::new(
+        "appendBatchRows",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/rows",
+    )
+    .with_body(&["chunkNo", "rows"], &[]),
+    Route::new(
+        "setBatchColumnMapping",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/column-mapping",
+    )
+    .with_body(&["mapping"], &["defaultSubjectType"]),
+    Route::new(
+        "getBatchValidation",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/validation",
+    ),
+    Route::new(
+        "getBatchEstimate",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/estimate",
+    ),
+    Route::new(
+        "submitBatch",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/submit",
+    )
+    .with_body(&["confirmEstimate", "estimateAmountMinor"], &[]),
+    Route::new(
+        "cancelBatch",
+        "POST",
+        "/api/v1/sanction/batches/:batchId/cancel",
+    )
+    .with_body(&[], &["reason"]),
+    Route::new("listBatches", "GET", "/api/v1/sanction/batches")
+        .with_query(&["limit", "cursor", "status"]),
+    Route::new("getBatch", "GET", "/api/v1/sanction/batches/:batchId"),
+    Route::new(
+        "listBatchResults",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/results",
+    )
+    .with_query(&[
+        "limit",
+        "cursor",
+        "decision",
+        "tier",
+        "group",
+        "listId",
+        "basis",
+        "customerReference",
+        "status",
+    ]),
+    Route::new(
+        "getBatchResultRow",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/results/:rowNo",
+    ),
+    Route::new(
+        "getBatchReportUrl",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/reports/:format",
+    )
+    .with_query(&["lang"]),
+    Route::new("eraseBatch", "DELETE", "/api/v1/sanction/batches/:batchId")
+        .with_body(&[], &["reason"]),
+    Route::new(
+        "getBatchErasureCertificate",
+        "GET",
+        "/api/v1/sanction/batches/:batchId/erasure-certificate",
+    ),
+];
+
+/// The bulk screening writes: they carry `X-Actor-Id` (the Node table's
+/// `actorId: true`), the person in your organization acting; required with
+/// an API key.
+pub const SANCTION_ACTOR_ROUTES: &[&str] = &[
+    "createBatch",
+    "createBatchUploadSession",
+    "completeBatchUpload",
+    "appendBatchRows",
+    "setBatchColumnMapping",
+    "submitBatch",
+    "cancelBatch",
+    "eraseBatch",
 ];
 
 /// Fields of the nested lists, checked element by element:
@@ -301,6 +541,30 @@ pub const SANCTION_NESTED_FIELDS: &[(&str, NestedFields)] = &[
             &["role", "providerCode", "chain"],
         ),
     ),
+    (
+        "createBatch.headlineGroups",
+        NestedFields::new(&["id", "listIds"], &["labelTr", "labelEn"]),
+    ),
+    (
+        "completeBatchUpload.parts",
+        NestedFields::new(&["partNo", "etag"], &[]),
+    ),
+    (
+        "appendBatchRows.rows",
+        NestedFields::new(
+            &["name"],
+            &[
+                "subjectType",
+                "dateOfBirth",
+                "country",
+                "identifiers",
+                "customerReference",
+                "nationality",
+                "residenceCountry",
+                "registrationCountry",
+            ],
+        ),
+    ),
 ];
 
 /// Value sets checked before sending (`"route.field"`, allowed values);
@@ -314,6 +578,16 @@ pub const SANCTION_VALUE_SETS: &[(&str, &[&str])] = &[
     (
         "registerMonitoring.riskDomainScope",
         sanction_risk_domain::ALL,
+    ),
+    ("createBatch.defaultSubjectType", sanction_subject_type::ALL),
+    // A row's subject type; the gateway checks it (listed for the catalog).
+    (
+        "appendBatchRows.rows.subjectType",
+        sanction_subject_type::ALL,
+    ),
+    (
+        "setBatchColumnMapping.defaultSubjectType",
+        sanction_subject_type::ALL,
     ),
 ];
 

@@ -189,11 +189,17 @@ fn constants_match_the_reference_sdks() {
             "bankTransfer"
         ]
     );
-    assert_eq!(DIRECT_METHOD_PAYMENT_FIELDS.len(), 27);
+    assert_eq!(DIRECT_METHOD_PAYMENT_FIELDS.len(), 29);
     assert!(DIRECT_METHOD_PAYMENT_FIELDS.ends_with(METHOD_BLOCK_FIELDS));
     assert_eq!(
         CARD_ONLY_FIELDS,
-        ["card", "installment", "installmentQuoteToken", "force3D"]
+        [
+            "card",
+            "installment",
+            "installmentQuoteToken",
+            "force3D",
+            "cardRewardSelection"
+        ]
     );
     assert_eq!(
         PAYMENT_ACTION_CONFIRM_FIELDS,
@@ -1027,4 +1033,18 @@ async fn direct_and_split_payments_name_the_missing_order_details() {
         ["buyer", "billingAddress", "shippingAddress", "basketItems"]
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn reward_reads_preserve_minor_strings_and_sign() {
+    let (server, seen) = recording(|_| Reply::json(200, r#"{"data":{}}"#)).await;
+    let client = server.client();
+    let body = json!({"orderId":"rewards", "amount":"10000", "currency":"TRY"});
+    client.payments().list_card_rewards(&body).await.unwrap();
+    client.payments().query_card_rewards(&body).await.unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].path, "/api/v1/payments/direct/rewards/options");
+    assert_eq!(calls[1].path, "/api/v1/payments/direct/rewards/query");
+    assert_eq!(calls[1].body["amount"], "10000");
 }

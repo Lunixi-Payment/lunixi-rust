@@ -1,18 +1,21 @@
-//! Bank accounts, transfers and FX: filter rules, transfer keys and
-//! retries, body checks and webhook readers against a local TLS gateway
-//! double.
+//! Bank accounts, POS accounts, transfers, saved recipients and FX: filter
+//! rules, transfer keys and retries, body checks and webhook readers against
+//! a local TLS gateway double.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[allow(dead_code)]
 mod common;
 use common::{Incoming, Reply, recording_gateway, verified_event};
 use lunixi::{
-    BankAccountTransactionReceived, BankTransferWebhookData, Error, bank_connect_events,
-    bank_transfer_events, payment_bank_transfer_events,
+    BankAccountTransactionReceived, BankPosDayClosed, BankTransferWebhookData, Error,
+    bank_connect_events, bank_pos_day_status, bank_pos_events, bank_transfer_arrival,
+    bank_transfer_events, bank_transfer_preview_note, payment_bank_transfer_events,
 };
 use serde_json::{Value, json};
 
 const PAGE: &str = r#"{"data":{"items":[{"accountId":"a1"}]},"pageInfo":{"hasMore":true,"nextCursor":"c2","totalCount":null}}"#;
 const CREATED: &str = r#"{"data":{"transfer":{"id":"t1","status":"SUBMITTED","amountMinor":"150075"},"stepUp":null,"replayed":false}}"#;
+const PREVIEW: &str = r#"{"data":{"rail":"FAST","arrival":"INSTANT","receiverBank":{"code":"0134","name":"DenizBank","logoUrl":null},"receiverIbanMasked":"TR** **26","ownAccount":null,"fastStatus":"ACTIVE","notes":["fast_participants_unknown"]}}"#;
+const IBAN: &str = "TR330006100519786457841326";
 
 fn page(_: usize, _: &Incoming) -> Reply {
     Reply::json(200, PAGE)
@@ -291,4 +294,355 @@ fn webhook_readers() {
         "data": {"transferId": "t1", "status": "FAILED", "amountMinor": 1, "currency": "TRY"},
     }));
     assert!(BankTransferWebhookData::from_event(&bad_amount).is_err());
+}
+
+#[tokio::test]
+async fn preview_and_receiver_variants() {
+    let (_server, client, seen) = recording_gateway(
+        |_, r| {
+            if r.path.ends_with("/preview") {
+                Reply::json(200, PREVIEW)
+            } else {
+                Reply::json(201, CREATED)
+            }
+        },
+        0,
+    )
+    .await;
+    let transfers = client.bank_connect().transfers();
+    let preview = transfers
+        .preview(&json!({
+            "accountId": "a1",
+            "recipientId": " rcp-1 ",
+            "amountMinor": "150075",
+            "currency": "try",
+            "receiverIban": "",
+        }))
+        .await
+        .unwrap();
+    assert_eq!(preview["arrival"], bank_transfer_arrival::INSTANT);
+    assert_eq!(
+        preview["notes"][0],
+        bank_transfer_preview_note::FAST_PARTICIPANTS_UNKNOWN
+    );
+    transfers
+        .create(
+            &json!({
+                "accountId": "a1",
+                "recipientId": "rcp-1",
+                "amountMinor": "100",
+                "saveRecipient": {"nickname": " Landlord "},
+            }),
+            Some("payout-2026-000124"),
+        )
+        .await
+        .unwrap();
+    transfers
+        .create(
+            &json!({
+                "accountId": "a1",
+                "receiverAccountId": "a2",
+                "amountMinor": "100",
+                "saveRecipient": {"nickname": ""},
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path, "/api/v1/bank-connect/transfers/preview");
+    assert!(!seen[0].headers.contains_key("idempotency-key"));
+    assert_eq!(
+        seen[0].body(),
+        json!({"accountId": "a1", "recipientId": "rcp-1", "amountMinor": "150075", "currency": "TRY"})
+    );
+    assert_eq!(seen[1].path, "/api/v1/bank-connect/transfers");
+    assert_eq!(seen[1].headers["idempotency-key"], "payout-2026-000124");
+    assert_eq!(
+        seen[1].body(),
+        json!({"accountId": "a1", "recipientId": "rcp-1", "amountMinor": "100", "saveRecipient": {"nickname": "Landlord"}})
+    );
+    assert_eq!(seen[2].headers["idempotency-key"].len(), 36);
+    assert_eq!(
+        seen[2].body(),
+        json!({"accountId": "a1", "receiverAccountId": "a2", "amountMinor": "100", "saveRecipient": {}})
+    );
+}
+
+#[tokio::test]
+async fn receivers_and_recipients_are_checked_before_sending() {
+    let (_server, client, seen) = recording_gateway(created, 0).await;
+    let transfers = client.bank_connect().transfers();
+    let refused = [
+        json!({"accountId": "a1", "amountMinor": "100"}),
+        json!({"accountId": "a1", "amountMinor": "100", "receiverIban": IBAN, "receiverName": "Ada", "recipientId": "rcp-1"}),
+        json!({"accountId": "a1", "amountMinor": "100", "receiverIban": IBAN}),
+        json!({"accountId": "a1", "amountMinor": "100", "receiverAccountId": "  "}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "saveRecipient": {"name": "Ada"}}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "saveRecipient": true}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "saveRecipient": {"nickname": "n".repeat(65)}}),
+    ];
+    for body in refused {
+        let result = transfers.create(&body, None).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{body}");
+    }
+    for body in [
+        json!({"accountId": "a1", "amountMinor": "100"}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "receiverName": "Ada"}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "receiverAccountId": "a2"}),
+        json!({"accountId": "a1", "amountMinor": "100", "recipientId": "rcp-1", "currency": "TL"}),
+    ] {
+        let result = transfers.preview(&body).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{body}");
+    }
+    let recipients = client.bank_connect().transfer_recipients();
+    for body in [
+        json!({"name": "Ada Lovelace"}),
+        json!({"iban": IBAN, "name": " A "}),
+        json!({"iban": IBAN, "name": "Ada", "nickname": "n".repeat(65)}),
+        json!({"iban": IBAN, "name": "Ada", "bankName": "Bank"}),
+    ] {
+        let result = recipients.create(&body).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{body}");
+    }
+    for (id, changes) in [
+        ("rcp-1", json!({"iban": IBAN})),
+        ("rcp-1", json!({"name": null})),
+        ("rcp-1", Value::Null),
+        (" ", json!({"name": "Ada"})),
+    ] {
+        let result = recipients.update(id, &changes).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{changes}");
+    }
+    assert!(matches!(
+        recipients.delete("").await,
+        Err(Error::Invalid(_))
+    ));
+    for filters in [json!({"q": "q".repeat(65)}), json!({"status": "COMPLETED"})] {
+        let result = recipients.list(&filters).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{filters}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn transfer_recipient_paths() {
+    let (_server, client, seen) = recording_gateway(
+        |_, r| match r.method.as_str() {
+            "GET" => Reply::json(200, PAGE),
+            "DELETE" => Reply::json(200, r#"{"data":{"deleted":true}}"#),
+            _ => Reply::json(200, r#"{"data":{"recipientId":"rcp-1"}}"#),
+        },
+        0,
+    )
+    .await;
+    let recipients = client.bank_connect().transfer_recipients();
+    let page = recipients
+        .list(&json!({"q": " ada ", "limit": 10, "cursor": ""}))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    recipients
+        .create(
+            &json!({"iban": format!(" {IBAN} "), "name": " Ada Lovelace ", "nickname": " Ada "}),
+        )
+        .await
+        .unwrap();
+    recipients
+        .update("rcp-1", &json!({"nickname": ""}))
+        .await
+        .unwrap();
+    let deleted = recipients.delete("rcp-1").await.unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    assert_eq!(
+        seen[0].path,
+        "/api/v1/bank-connect/transfer-recipients?limit=10&q=ada"
+    );
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path, "/api/v1/bank-connect/transfer-recipients");
+    assert!(!seen[1].headers.contains_key("idempotency-key"));
+    assert_eq!(
+        seen[1].body(),
+        json!({"iban": IBAN, "name": "Ada Lovelace", "nickname": "Ada"})
+    );
+    assert_eq!(seen[2].method, "PATCH");
+    assert_eq!(
+        seen[2].path,
+        "/api/v1/bank-connect/transfer-recipients/rcp-1"
+    );
+    assert_eq!(seen[2].body(), json!({"nickname": ""}));
+    assert_eq!(seen[3].method, "DELETE");
+    assert_eq!(
+        seen[3].path,
+        "/api/v1/bank-connect/transfer-recipients/rcp-1"
+    );
+    assert!(seen[3].raw.is_empty());
+}
+
+#[tokio::test]
+async fn pos_account_reads_send_checked_filters_signed() {
+    let (_server, client, seen) = recording_gateway(
+        |_, r| {
+            if r.method == "POST" {
+                Reply::json(
+                    202,
+                    r#"{"data":{"acquiringAccountId":"pa-1","syncStatus":"SCHEDULED","scheduledAt":"2026-12-02T10:15:00Z","coalesced":true}}"#,
+                )
+            } else if r.path.contains("/days/") {
+                Reply::json(
+                    200,
+                    r#"{"data":{"acquiringAccountId":"pa-1","businessDate":"2026-12-01","status":"COMPLETE","completedAt":null}}"#,
+                )
+            } else {
+                Reply::json(200, PAGE)
+            }
+        },
+        0,
+    )
+    .await;
+    let pos = client.bank_connect().pos_accounts();
+    let accounts = pos
+        .list_accounts(&json!({"connectionId": " c1 ", "limit": 25}))
+        .await
+        .unwrap();
+    assert!(accounts.has_more);
+    pos.get_account("pa-1").await.unwrap();
+    pos.list_terminals("pa-1", &Value::Null).await.unwrap();
+    pos.list_transactions(
+        "pa-1",
+        &json!({
+            "from": "2026-11-01T00:00:00Z",
+            "to": "2026-12-01T00:00:00+03:00",
+            "type": ["SALE", "REFUND"],
+            "cardBrand": " visa ",
+            "minAmountMinor": "0",
+            "maxAmountMinor": "100000",
+            "provisional": false,
+            "terminalId": "t-1",
+        }),
+    )
+    .await
+    .unwrap();
+    pos.list_statement("pa-1", &json!({"from": "2026-12-01", "to": " 2026-12-31 "}))
+        .await
+        .unwrap();
+    let day = pos.get_day_summary("pa-1", " 2026-12-01 ").await.unwrap();
+    assert_eq!(day["status"], bank_pos_day_status::COMPLETE);
+    let sync = pos.request_sync("pa-1").await.unwrap();
+    assert_eq!(sync["coalesced"], true);
+    let seen = seen.lock().unwrap();
+    let calls: Vec<String> = seen
+        .iter()
+        .map(|call| format!("{} {}", call.method, call.path))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "GET /api/v1/bank-connect/pos-accounts?limit=25&connectionId=c1",
+            "GET /api/v1/bank-connect/pos-accounts/pa-1",
+            "GET /api/v1/bank-connect/pos-accounts/pa-1/terminals",
+            "GET /api/v1/bank-connect/pos-accounts/pa-1/transactions?terminalId=t-1&from=2026-11-01T00%3A00%3A00Z&to=2026-12-01T00%3A00%3A00%2B03%3A00&type=SALE%2CREFUND&cardBrand=visa&minAmountMinor=0&maxAmountMinor=100000&provisional=false",
+            "GET /api/v1/bank-connect/pos-accounts/pa-1/statement?from=2026-12-01&to=2026-12-31",
+            "GET /api/v1/bank-connect/pos-accounts/pa-1/days/2026-12-01",
+            "POST /api/v1/bank-connect/pos-accounts/pa-1/sync",
+        ]
+    );
+    assert!(
+        seen.iter()
+            .all(|call| call.raw.is_empty() && !call.headers.contains_key("idempotency-key"))
+    );
+}
+
+#[tokio::test]
+async fn pos_account_filters_fail_before_sending() {
+    let (_server, client, seen) = recording_gateway(page, 0).await;
+    let pos = client.bank_connect().pos_accounts();
+    for filters in [
+        json!({"limit": 101}),
+        json!({"type": ["SALE", "CHARGEBACK"]}),
+        json!({"cardBrand": "VISA-1"}),
+        json!({"minAmountMinor": "-1"}),
+        json!({"maxAmountMinor": 100}),
+        json!({"minAmountMinor": "500", "maxAmountMinor": "100"}),
+        json!({"from": "2026-11-02T00:00:00Z", "to": "2026-11-01T00:00:00Z"}),
+        json!({"from": "2026-01-01T00:00:00Z", "to": "2026-04-03T00:00:01Z"}),
+        json!({"provisional": "true"}),
+        json!({"bookedFrom": "2026-11-01T00:00:00Z"}),
+    ] {
+        let result = pos.list_transactions("pa-1", &filters).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{filters}");
+    }
+    for filters in [
+        json!({"from": "2026/12/01"}),
+        json!({"to": 20261231}),
+        json!({"minAmountMinor": "0"}),
+    ] {
+        let result = pos.list_statement("pa-1", &filters).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{filters}");
+    }
+    assert!(matches!(
+        pos.list_accounts(&json!({"bankId": "b1"})).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        pos.list_terminals("pa-1", &json!({"status": "ACTIVE"}))
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(pos.get_account(" ").await, Err(Error::Invalid(_))));
+    assert!(matches!(
+        pos.get_day_summary("pa-1", "2026-12-1").await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(pos.request_sync("").await, Err(Error::Invalid(_))));
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn pos_day_closed_webhook() {
+    let event = verified_event(&json!({
+        "id": "evt_pos_1",
+        "type": bank_pos_events::DAY_CLOSED,
+        "data": {
+            "acquiringAccountId": "pa-1", "connectionId": "c1", "bankEftCode": "0134",
+            "bankName": "DenizBank", "merchantNumber": "000123", "businessDate": "2026-12-01",
+            "saleCount": 3, "saleAmountMinor": "450000", "refundCount": 1,
+            "refundAmountMinor": "500000", "netAmountMinor": "-59000",
+            "commissionAmountMinor": "9000", "currency": "TRY",
+        },
+    }));
+    let data = BankPosDayClosed::from_event(&event).unwrap();
+    assert_eq!(data.acquiring_account_id, "pa-1");
+    assert_eq!(data.business_date, "2026-12-01");
+    assert_eq!(data.sale_count, 3);
+    assert_eq!(data.net_amount_minor, "-59000");
+    assert_eq!(data.merchant_number.as_deref(), Some("000123"));
+    assert!(BankTransferWebhookData::from_event(&event).is_err());
+
+    let numeric = verified_event(&json!({
+        "id": "evt_pos_2",
+        "type": bank_pos_events::DAY_CLOSED,
+        "data": {
+            "acquiringAccountId": "pa-1", "businessDate": "2026-12-01", "saleCount": 3,
+            "saleAmountMinor": 450000, "refundCount": 0, "refundAmountMinor": "0",
+            "netAmountMinor": "450000", "commissionAmountMinor": "0", "currency": "TRY",
+        },
+    }));
+    assert!(matches!(
+        BankPosDayClosed::from_event(&numeric),
+        Err(Error::Invalid(_))
+    ));
+    let transfer = verified_event(&json!({
+        "id": "evt_bt_3",
+        "type": bank_transfer_events::CREATED,
+        "data": {"transferId": "t1", "status": "SUBMITTED", "amountMinor": "1", "currency": "TRY"},
+    }));
+    assert!(matches!(
+        BankPosDayClosed::from_event(&transfer),
+        Err(Error::Invalid(_))
+    ));
 }

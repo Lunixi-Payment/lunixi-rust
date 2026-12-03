@@ -1,10 +1,12 @@
-//! Readers of verified `bank_account.*` and `bank_transfer.*` webhooks.
+//! Readers of verified `bank_account.*`, `bank_transfer.*` and
+//! `bank_pos.*` webhooks.
 
-use super::values::{BANK_CONNECT_EVENT_TYPES, BANK_TRANSFER_EVENT_TYPES};
+use super::values::{BANK_CONNECT_EVENT_TYPES, BANK_POS_EVENT_TYPES, BANK_TRANSFER_EVENT_TYPES};
 use crate::{
     Result, WebhookEvent,
     route_table::{webhook_data, webhook_minor, webhook_text},
 };
+use serde_json::Value;
 use std::fmt;
 
 /// The `data` of a verified `bank_account.transaction.received` webhook
@@ -163,6 +165,98 @@ impl BankTransferWebhookData {
             completed_at: text("completedAt"),
             failed_at: text("failedAt"),
             returned_at: text("returnedAt"),
+        })
+    }
+}
+
+/// The `data` of a verified `bank_pos.day_closed` webhook
+/// ([`bank_pos_events`](crate::bank_pos_events)): a POS account's day
+/// closed (the bank's end of day was read for the first time). Only the
+/// allow-listed fields are read; fields without a value are `None`. Dedupe
+/// on `event_id`.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BankPosDayClosed {
+    /// The event id.
+    pub event_id: String,
+    /// The POS account (`acquiringAccountId`).
+    pub acquiring_account_id: String,
+    pub connection_id: Option<String>,
+    pub bank_eft_code: Option<String>,
+    pub bank_name: Option<String>,
+    pub merchant_number: Option<String>,
+    /// `YYYY-MM-DD`, Turkey time.
+    pub business_date: String,
+    pub sale_count: i64,
+    /// Non-negative minor-unit text.
+    pub sale_amount_minor: String,
+    pub refund_count: i64,
+    /// Non-negative minor-unit text.
+    pub refund_amount_minor: String,
+    /// Minor-unit text; negative when refunds exceed sales.
+    pub net_amount_minor: String,
+    /// Non-negative minor-unit text.
+    pub commission_amount_minor: String,
+    pub currency: String,
+}
+impl fmt::Debug for BankPosDayClosed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BankPosDayClosed")
+            .field("event_id", &self.event_id)
+            .field("acquiring_account_id", &self.acquiring_account_id)
+            .field("business_date", &self.business_date)
+            .finish_non_exhaustive()
+    }
+}
+impl BankPosDayClosed {
+    /// Reads an event the [`WebhookVerifier`](crate::WebhookVerifier)
+    /// accepted. Another event type, missing core fields, a count that is
+    /// not an integer or a malformed amount is `Error::Invalid`.
+    pub fn from_event(event: &WebhookEvent) -> Result<Self> {
+        let data = webhook_data(
+            event,
+            BANK_POS_EVENT_TYPES,
+            "not a bank_pos.* webhook event",
+        )?;
+        let text = |key| webhook_text(data, key);
+        let required = |key| {
+            webhook_text(data, key).ok_or(crate::Error::Invalid("POS day closed webhook data"))
+        };
+        let count = |key: &str| {
+            data.get(key)
+                .and_then(Value::as_i64)
+                .ok_or(crate::Error::Invalid("POS day closed webhook count"))
+        };
+        let net_amount_minor = webhook_text(data, "netAmountMinor")
+            .filter(|amount| crate::money::parse_minor(amount, false, true).is_ok())
+            .ok_or(crate::Error::Invalid("POS day closed webhook amount"))?;
+        Ok(Self {
+            event_id: event.id().to_owned(),
+            acquiring_account_id: required("acquiringAccountId")?,
+            connection_id: text("connectionId"),
+            bank_eft_code: text("bankEftCode"),
+            bank_name: text("bankName"),
+            merchant_number: text("merchantNumber"),
+            business_date: required("businessDate")?,
+            sale_count: count("saleCount")?,
+            sale_amount_minor: webhook_minor(
+                data,
+                "saleAmountMinor",
+                "POS day closed webhook amount",
+            )?,
+            refund_count: count("refundCount")?,
+            refund_amount_minor: webhook_minor(
+                data,
+                "refundAmountMinor",
+                "POS day closed webhook amount",
+            )?,
+            net_amount_minor,
+            commission_amount_minor: webhook_minor(
+                data,
+                "commissionAmountMinor",
+                "POS day closed webhook amount",
+            )?,
+            currency: required("currency")?,
         })
     }
 }

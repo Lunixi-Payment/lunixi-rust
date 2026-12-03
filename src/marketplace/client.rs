@@ -97,6 +97,7 @@ impl Marketplace<'_> {
             "A marketplace payment intent",
             OrderDetailsScope::CheckoutIntent,
         )?;
+        crate::routing_pin::validate_routing_field(&body, None, None)?;
         let response = self
             .charge("createCheckoutIntent", &body, idempotency_key)
             .await?;
@@ -126,6 +127,11 @@ impl Marketplace<'_> {
     ) -> Result<Response> {
         let body = object_of(payload, "marketplace charge payload must be a JSON object")?;
         check_charge_amount(body)?;
+        crate::routing_pin::validate_routing_field(
+            payload,
+            Some(crate::payment_method::CARD),
+            None,
+        )?;
         let name = if three_ds {
             "chargeMarketplaceCard3d"
         } else {

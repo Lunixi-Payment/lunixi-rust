@@ -81,6 +81,8 @@ pub const DIRECT_METHOD_PAYMENT_FIELDS: &[&str] = &[
     "installment",
     "installmentQuoteToken",
     "force3D",
+    "cardRewardSelection",
+    "routing",
     "metadata",
     "mobileBilling",
     "wallet",
@@ -91,7 +93,13 @@ pub const DIRECT_METHOD_PAYMENT_FIELDS: &[&str] = &[
     "bankTransfer",
 ];
 /// Fields that belong to a card payment only (`paymentMethod: CARD`).
-pub const CARD_ONLY_FIELDS: &[&str] = &["card", "installment", "installmentQuoteToken", "force3D"];
+pub const CARD_ONLY_FIELDS: &[&str] = &[
+    "card",
+    "installment",
+    "installmentQuoteToken",
+    "force3D",
+    "cardRewardSelection",
+];
 /// Body fields of `confirm_payment_action`. The hosted form's token fields
 /// (`token`, `checkoutSessionProof`) are never sent by a merchant server.
 pub const PAYMENT_ACTION_CONFIRM_FIELDS: &[&str] = &["otp", "consentAccepted", "fields"];
@@ -243,6 +251,19 @@ pub(crate) fn validate_direct_method_payment(body: &Value) -> Result<()> {
         return Err(Error::Invalid("removed payment field"));
     }
     crate::money::validate_fields(body, false)?;
+    if let Some(reward) = body.get("cardRewardSelection") {
+        crate::money::parse_minor(
+            reward
+                .get("amountMinor")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            true,
+            false,
+        )?;
+        if reward.get("selectionId").and_then(Value::as_str).is_none() {
+            return Err(Error::Invalid("reward selection"));
+        }
+    }
     if object
         .keys()
         .any(|k| !DIRECT_METHOD_PAYMENT_FIELDS.contains(&k.as_str()))
@@ -328,6 +349,12 @@ pub(crate) fn validate_direct_method_payment(body: &Value) -> Result<()> {
             return Err(Error::Invalid("preauth and force3D must be booleans"));
         }
     }
+    let block_provider = if card {
+        None
+    } else {
+        block.get("providerCode").and_then(Value::as_str)
+    };
+    crate::routing_pin::validate_routing_field(body, Some(method), block_provider)?;
     Ok(())
 }
 
@@ -435,6 +462,14 @@ impl DirectMethodPaymentRequest {
         self
     }
     /// Card only. `true` charges with 3D Secure (a `REDIRECT` action).
+    /// Attach the buyer-approved reward amount; validated before dispatch.
+    pub fn with_card_reward_selection(mut self, selection_id: &str, amount_minor: &str) -> Self {
+        self.options.insert(
+            "cardRewardSelection".into(),
+            json!({"selectionId":selection_id, "amountMinor":amount_minor}),
+        );
+        self
+    }
     pub fn with_force_3d(mut self, value: bool) -> Self {
         self.options.insert("force3D".into(), json!(value));
         self
@@ -493,6 +528,19 @@ impl DirectMethodPaymentRequest {
     }
     pub fn with_metadata(mut self, metadata: Value) -> Self {
         self.options.insert("metadata".into(), metadata);
+        self
+    }
+    /// Pins the payment to a provider and/or one of your connections. Card:
+    /// `STRICT` uses only the target (422 `payment.routing.pin_not_eligible`
+    /// when it cannot take the payment, nothing is charged); `PREFER`
+    /// (default) falls back to normal routing. Other methods: the block's
+    /// `providerCode` stays strict and must equal the pin's provider code
+    /// when both are given; the mode applies to the connection choice. Not
+    /// for `BANK_TRANSFER`. A pinned payment's response carries
+    /// `data.routing` ([`RoutingPinResult`](crate::RoutingPinResult)).
+    pub fn with_routing(mut self, routing: &crate::RoutingPin) -> Self {
+        let value = serde_json::to_value(routing).unwrap_or(Value::Null);
+        self.options.insert("routing".into(), value);
         self
     }
     fn with_text(mut self, key: &str, value: String) -> Self {
@@ -667,6 +715,34 @@ impl Payments<'_> {
     /// retrying the same payment. `data` holds `paymentId`, `status`,
     /// `paymentMethod`, `providerCode` and, when the buyer must act, `action`
     /// (HTTP 202); see [`crate::BankTransferInstruction`] for a `DISPLAY` action.
+    /// List reward programmes without creating a payment.
+    pub async fn list_card_rewards(&self, body: &Value) -> Result<Response> {
+        crate::money::parse_minor(
+            body.get("amount").and_then(Value::as_str).unwrap_or(""),
+            true,
+            false,
+        )?;
+        self.client
+            .send(
+                Request::new(Method::POST, "/api/v1/payments/direct/rewards/options")
+                    .json(body.clone()),
+            )
+            .await
+    }
+    /// Query an expiring selection bound to this card and order.
+    pub async fn query_card_rewards(&self, body: &Value) -> Result<Response> {
+        crate::money::parse_minor(
+            body.get("amount").and_then(Value::as_str).unwrap_or(""),
+            true,
+            false,
+        )?;
+        self.client
+            .send(
+                Request::new(Method::POST, "/api/v1/payments/direct/rewards/query")
+                    .json(body.clone()),
+            )
+            .await
+    }
     pub async fn direct_method_payment<B: DirectMethodPaymentBody + ?Sized>(
         &self,
         body: &B,

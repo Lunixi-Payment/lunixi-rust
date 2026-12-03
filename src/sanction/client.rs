@@ -1,7 +1,10 @@
 //! `client.sanction()`: sanctions screening, ongoing monitoring, entity
 //! intelligence and the deny list.
 
-use super::values::{SANCTION_NESTED_FIELDS, SANCTION_ROUTES, SANCTION_VALUE_SETS};
+use super::values::{
+    SANCTION_ACTOR_ROUTES, SANCTION_NESTED_FIELDS, SANCTION_ROUTES, SANCTION_VALUE_SETS,
+    sanction_batch_report_format,
+};
 use crate::{
     Client, Error, Request, Response, Result,
     client::error_code,
@@ -44,29 +47,108 @@ impl Client {
 impl Sanction<'_> {
     /// Person or organization (`POST /screening/name`): `name`, `subjectType?`,
     /// `country?`, `dateOfBirth?`, `identifiers?` (`[{type, value}]`),
-    /// `riskDomains?`, `mode?`, `threshold?`, `customerReference?`.
+    /// `riskDomains?`, `mode?`, `threshold?`, `customerReference?`,
+    /// `nationality?`, `residenceCountry?`, `registrationCountry?`.
+    ///
+    /// `nationality` and `residenceCountry` (a person) and
+    /// `registrationCountry` (an organization) are ISO 3166-1 alpha-2 codes
+    /// read only by the country risk lists, never by name matching; the
+    /// answer's `jurisdictionRisk` reports them. A field that does not apply
+    /// to the subject type is refused with 400 `sanction.screen_name.failed`, details.issues[].code `FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE`. A
+    /// country on the FATF call-for-action list turns an allow into a review
+    /// (`REVIEW_HIGH_RISK_JURISDICTION`); a country never blocks.
     pub async fn screen_name(&self, request: &Value) -> Result<Value> {
         self.screen("screenName", request).await
+    }
+    /// [`Self::screen_name`] with an `Idempotency-Key` header (8–120 printable
+    /// ASCII characters without spaces).
+    pub async fn screen_name_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenName", request, idempotency_key)
+            .await
     }
     /// Crypto wallet address (`POST /screening/wallet`).
     pub async fn screen_wallet(&self, request: &Value) -> Result<Value> {
         self.screen("screenWallet", request).await
+    }
+    /// [`Self::screen_wallet`] with an `Idempotency-Key` header (8–120 printable
+    /// ASCII characters without spaces).
+    pub async fn screen_wallet_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenWallet", request, idempotency_key)
+            .await
+    }
+    /// Website or host (`POST /screening/website`): `website` (a URL or
+    /// host, at most 2048 characters), `customerReference?`. The host is
+    /// compared in canonical form (lower case, punycode, no `www.`, port or
+    /// path): a hit is the listed host itself (`EXACT_HOST`) or a subdomain
+    /// of it (`PARENT_DOMAIN`). The answer carries `screeningRequestId`,
+    /// `website`, `domain`, `matched`, `riskScore`, `decision` (`review` or
+    /// `allow`, never a block), `hits` and the publication evidence.
+    pub async fn screen_website(&self, request: &Value) -> Result<Value> {
+        self.screen("screenWebsite", request).await
+    }
+    /// [`Self::screen_website`] with an `Idempotency-Key` header (8–120 printable
+    /// ASCII characters without spaces).
+    pub async fn screen_website_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenWebsite", request, idempotency_key)
+            .await
     }
     /// Bank account / IBAN against your own deny list and account risk data
     /// (`POST /screening/account`; no coverage reported).
     pub async fn screen_account(&self, request: &Value) -> Result<Value> {
         self.screen("screenAccount", request).await
     }
+    /// [`Self::screen_account`] with an `Idempotency-Key` header (8–120 printable
+    /// ASCII characters without spaces).
+    pub async fn screen_account_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenAccount", request, idempotency_key)
+            .await
+    }
     /// Every party and account of a transaction (`POST /screening/transaction`;
     /// at least one of `parties` or `accounts`).
     pub async fn screen_transaction(&self, request: &Value) -> Result<Value> {
         self.screen("screenTransaction", request).await
+    }
+    /// [`Self::screen_transaction`] with an `Idempotency-Key` header (8–120
+    /// printable ASCII characters without spaces).
+    pub async fn screen_transaction_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenTransaction", request, idempotency_key)
+            .await
     }
     /// Public procurement debarment lists by name and TCKN / VKN (at least
     /// one). A list that is not published makes `coverageStatus` `PARTIAL`
     /// (`uncoveredSources` names it): no match is not a clean result for it.
     pub async fn screen_public_procurement_ban(&self, request: &Value) -> Result<Value> {
         self.screen("screenPublicProcurementBan", request).await
+    }
+    /// [`Self::screen_public_procurement_ban`] with an `Idempotency-Key` header (8–120 printable
+    /// ASCII characters without spaces).
+    pub async fn screen_public_procurement_ban_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        self.screen_keyed("screenPublicProcurementBan", request, idempotency_key)
+            .await
     }
     /// Adverse media; runs only when your adverse-media policy is enabled.
     pub async fn screen_adverse_media(&self, request: &Value) -> Result<Value> {
@@ -186,8 +268,314 @@ impl Sanction<'_> {
         self.page("listBlacklistEntries", &[], filters).await
     }
 
+    // ── Bulk screening ──────────────────────────────────────────────────
+    // Writes need sanction:batch_screen and `actor_id`, sent as X-Actor-Id
+    // (the person in your organization acting; required with an API key).
+    // Reads need sanction:batch_view. Heavy writes may answer 503
+    // `sanction.batch.capacity_busy` with Retry-After.
+
+    /// The lists a bulk screening job can cover: `{lists}` (`riskDomain`).
+    pub async fn list_catalog(&self, filters: &Value) -> Result<Value> {
+        let response = self.call("listCatalog", &[], filters, None).await?;
+        Ok(unwrap(&response))
+    }
+    /// Opens a job (`DRAFT`): `name`, `retentionDays?` (1–90, default 30),
+    /// `defaultSubjectType?`, `listScope?`, `headlineGroups?`. Returns
+    /// `{batch}`. `idempotency_key` makes a retry return the same job; with
+    /// `None` a random key is sent, so the SDK's own retries cannot open a
+    /// second job.
+    pub async fn create_batch(
+        &self,
+        request: &Value,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Value> {
+        let key = idempotency_key
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("sanction-batch-{}", uuid::Uuid::new_v4()));
+        let response = self
+            .call_as(
+                "createBatch",
+                &[],
+                &Value::Null,
+                Some(request),
+                Some(actor_id),
+                Some(key),
+            )
+            .await?;
+        Ok(unwrap(&response))
+    }
+    /// Adds API rows to a `DRAFT` job: `chunkNo` (0–99) and `rows` (at most 5000).
+    pub async fn append_batch_rows(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("appendBatchRows", batch_id, request, actor_id)
+            .await
+    }
+    /// File upload, step 1: `fileName`, `contentType`, `bytes`, `sha256` →
+    /// `uploadId`, `partSize`, `expiresAt`, `parts`.
+    pub async fn create_batch_upload_session(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("createBatchUploadSession", batch_id, request, actor_id)
+            .await
+    }
+    /// File upload, last step: `uploadId` and `parts` (`[{partNo, etag}]`).
+    pub async fn complete_batch_upload(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("completeBatchUpload", batch_id, request, actor_id)
+            .await
+    }
+    /// Uploads a `.csv` or `.xlsx` file in one call: its sha256, the upload
+    /// session, a PUT of every part to its signed URL and the completion.
+    /// `file_name`'s extension decides how the file is read. The PUTs go
+    /// straight to the storage host with only the body, never the access
+    /// token. A failed PUT is not retried and the upload is not completed;
+    /// upload again (a new session replaces the open one).
+    pub async fn upload_batch_file(
+        &self,
+        batch_id: &str,
+        file_name: &str,
+        content: &[u8],
+        actor_id: &str,
+    ) -> Result<Value> {
+        let lower = file_name.to_ascii_lowercase();
+        let content_type = if lower.ends_with(".csv") {
+            "text/csv"
+        } else if lower.ends_with(".xlsx") {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        } else {
+            return Err(Error::Invalid("batch file name must end in .csv or .xlsx"));
+        };
+        if content.is_empty() {
+            return Err(Error::Invalid("batch file is empty"));
+        }
+        use sha2::Digest as _;
+        let sha256: String = sha2::Sha256::digest(content)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let session = self
+            .create_batch_upload_session(
+                batch_id,
+                &json!({
+                    "fileName": file_name,
+                    "contentType": content_type,
+                    "bytes": content.len(),
+                    "sha256": sha256,
+                }),
+                actor_id,
+            )
+            .await?;
+        let parts = upload_parts(&session, content.len())?;
+        let mut uploaded = Vec::with_capacity(parts.len());
+        let mut offset = 0;
+        for (part_no, url, bytes) in parts {
+            let etag = self
+                .client
+                .put_part(&url, &content[offset..offset + bytes])
+                .await?;
+            uploaded.push(json!({ "partNo": part_no, "etag": etag }));
+            offset += bytes;
+        }
+        self.complete_batch_upload(
+            batch_id,
+            &json!({ "uploadId": session["uploadId"], "parts": uploaded }),
+            actor_id,
+        )
+        .await
+    }
+    /// Confirms which file column is which field: `mapping` and
+    /// `defaultSubjectType?`. Returns `{batch}` (`VALIDATING`).
+    pub async fn set_batch_column_mapping(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("setBatchColumnMapping", batch_id, request, actor_id)
+            .await
+    }
+    /// Validation summary: `status`, `counts`, `invalidByReason`, `samples`.
+    pub async fn get_batch_validation(&self, batch_id: &str) -> Result<Value> {
+        self.batch_read("getBatchValidation", &[batch_id]).await
+    }
+    /// What the job will cost: `estimateRows`, `estimateAmountMinor`,
+    /// `unitFeeMinor`, `currency`, `pricingSource`.
+    pub async fn get_batch_estimate(&self, batch_id: &str) -> Result<Value> {
+        self.batch_read("getBatchEstimate", &[batch_id]).await
+    }
+    /// Queues the job, confirming the shown `estimateAmountMinor` (409
+    /// `sanction.batch.estimate_mismatch` when it changed).
+    pub async fn submit_batch(
+        &self,
+        batch_id: &str,
+        estimate_amount_minor: &str,
+        actor_id: &str,
+    ) -> Result<Value> {
+        let canonical = !estimate_amount_minor.is_empty()
+            && estimate_amount_minor.bytes().all(|b| b.is_ascii_digit())
+            && (estimate_amount_minor == "0" || !estimate_amount_minor.starts_with('0'));
+        if !canonical {
+            return Err(Error::Invalid(
+                "estimateAmountMinor must be the estimate's integer string in minor units",
+            ));
+        }
+        let body = json!({ "confirmEstimate": true, "estimateAmountMinor": estimate_amount_minor });
+        self.batch_write("submitBatch", batch_id, &body, actor_id)
+            .await
+    }
+    /// Cancels the job (`reason?`); rows screened before stay billed.
+    pub async fn cancel_batch(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("cancelBatch", batch_id, request, actor_id)
+            .await
+    }
+    /// Your jobs, newest first (`limit`, `cursor`, `status`: one or a list).
+    pub async fn list_batches(&self, filters: &Value) -> Result<CursorPage> {
+        let filters = csv_filters(filters, &["status"]);
+        self.page("listBatches", &[], &filters).await
+    }
+    /// One job: `{batch}`.
+    pub async fn get_batch(&self, batch_id: &str) -> Result<Value> {
+        self.batch_read("getBatch", &[batch_id]).await
+    }
+    /// Result rows without hits (`limit`, `cursor`, `decision`, `tier`,
+    /// `group`, `listId`, `basis`, `customerReference`, `status`; `decision`
+    /// and `status`: one or a list).
+    pub async fn list_batch_results(&self, batch_id: &str, filters: &Value) -> Result<CursorPage> {
+        let filters = csv_filters(filters, &["decision", "status"]);
+        self.page("listBatchResults", &[batch_id], &filters).await
+    }
+    /// One result row with its hits: `{row}`; `row_no` starts at 1.
+    pub async fn get_batch_result_row(&self, batch_id: &str, row_no: u32) -> Result<Value> {
+        if row_no == 0 {
+            return Err(Error::Invalid("row number starts at 1"));
+        }
+        let row = row_no.to_string();
+        self.batch_read("getBatchResultRow", &[batch_id, &row])
+            .await
+    }
+    /// A signed report URL (300 s): `url`, `expiresAt`, `sha256`, `bytes`,
+    /// `fileName`. `format` is one of
+    /// [`sanction_batch_report_format`](crate::sanction_batch_report_format);
+    /// `lang` (`tr`, `en`) picks the language of `pdf`.
+    pub async fn get_batch_report_url(
+        &self,
+        batch_id: &str,
+        format: &str,
+        lang: Option<&str>,
+    ) -> Result<Value> {
+        if !sanction_batch_report_format::ALL.contains(&format) {
+            return Err(Error::Invalid(
+                "report format (pdf, pdf_tr, pdf_en, xlsx, csv)",
+            ));
+        }
+        if lang.is_some_and(|lang| lang != "tr" && lang != "en") {
+            return Err(Error::Invalid("report language (tr, en)"));
+        }
+        let response = self
+            .call(
+                "getBatchReportUrl",
+                &[batch_id, format],
+                &json!({ "lang": lang }),
+                None,
+            )
+            .await?;
+        Ok(unwrap(&response))
+    }
+    /// Erases the job's rows, results and reports now (`reason?`):
+    /// `{certificate}`.
+    pub async fn erase_batch(
+        &self,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        self.batch_write("eraseBatch", batch_id, request, actor_id)
+            .await
+    }
+    /// The erasure certificate of an erased job: `{certificate}`.
+    pub async fn get_batch_erasure_certificate(&self, batch_id: &str) -> Result<Value> {
+        self.batch_read("getBatchErasureCertificate", &[batch_id])
+            .await
+    }
+
+    async fn batch_write(
+        &self,
+        name: &str,
+        batch_id: &str,
+        request: &Value,
+        actor_id: &str,
+    ) -> Result<Value> {
+        let body = if request.is_null() {
+            json!({})
+        } else {
+            request.clone()
+        };
+        let response = self
+            .call_as(
+                name,
+                &[batch_id],
+                &Value::Null,
+                Some(&body),
+                Some(actor_id),
+                None,
+            )
+            .await?;
+        Ok(unwrap(&response))
+    }
+
+    async fn batch_read(&self, name: &str, params: &[&str]) -> Result<Value> {
+        let response = self.call(name, params, &Value::Null, None).await?;
+        Ok(unwrap(&response))
+    }
+
     async fn screen(&self, name: &str, request: &Value) -> Result<Value> {
         let response = self.call(name, &[], &Value::Null, Some(request)).await?;
+        screening_data(&response)
+    }
+
+    /// A screening with the optional `Idempotency-Key` of the name, wallet,
+    /// website, account, transaction and public procurement ban screenings: 8–120
+    /// printable ASCII characters (the gateway answers 400
+    /// `sanction.idempotency_key.invalid` otherwise).
+    async fn screen_keyed(
+        &self,
+        name: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        let key = idempotency_key.trim();
+        if !valid_screening_key(key) {
+            return Err(Error::Invalid(
+                "idempotency key of a screening (8-120 printable ASCII characters without spaces)",
+            ));
+        }
+        let response = self
+            .call_as(
+                name,
+                &[],
+                &Value::Null,
+                Some(request),
+                None,
+                Some(key.to_owned()),
+            )
+            .await?;
         screening_data(&response)
     }
 
@@ -202,14 +590,118 @@ impl Sanction<'_> {
         filters: &Value,
         body: Option<&Value>,
     ) -> Result<Response> {
+        self.call_as(name, params, filters, body, None, None).await
+    }
+
+    /// `call` with the X-Actor-Id and Idempotency-Key of the routes that take them.
+    async fn call_as(
+        &self,
+        name: &str,
+        params: &[&str],
+        filters: &Value,
+        body: Option<&Value>,
+        actor_id: Option<&str>,
+        idempotency_key: Option<String>,
+    ) -> Result<Response> {
         let route = find(SANCTION_ROUTES, name)?;
+        let actor = if SANCTION_ACTOR_ROUTES.contains(&name) {
+            let actor = actor_id.map(str::trim).unwrap_or("");
+            if !crate::client::valid_actor_id(actor) {
+                return Err(Error::Invalid(
+                    "actor id (X-Actor-Id) is required: the person in your organization acting, 1-64 characters of letters, digits and . _ @ + -",
+                ));
+            }
+            Some(actor)
+        } else {
+            None
+        };
         let mut request = Request::new(route.http_method(), fill_path(route, params)?);
         request.query = query_pairs(route.query, filters)?;
-        if route.has_body() {
+        if route.idempotency_key || (route.screening && idempotency_key.is_some()) {
+            request.idempotency_key = idempotency_key;
+        }
+        // An empty body of a route whose fields are all optional is still `{}`.
+        if route.method != "GET" && (route.has_body() || body.is_some()) {
             request.body = Some(check_body(route, body.unwrap_or(&Value::Null))?);
         }
-        self.client.send(request).await
+        self.client
+            .send_as(request, crate::client::JSON_ACCEPT, actor)
+            .await
     }
+}
+
+/// The key format of the sanction screenings: 8–120 printable ASCII characters.
+pub(crate) fn valid_screening_key(key: &str) -> bool {
+    key.len() >= 8 && crate::client::safe_header(key, 120)
+}
+
+/// Whether the path is a sanction screening that takes an optional `Idempotency-Key`.
+pub(crate) fn is_screening_path(path: &str) -> bool {
+    path.starts_with("/api/v1/sanction/screening/")
+        || path == "/api/v1/sanction/intelligence/public-procurement-ban"
+}
+
+/// One value or a list of strings, sent comma-separated (the gateway splits it).
+fn csv_filters(filters: &Value, keys: &[&str]) -> Value {
+    let mut filters = filters.clone();
+    if let Some(object) = filters.as_object_mut() {
+        for key in keys {
+            if let Some(Value::Array(list)) = object.get(*key) {
+                let joined = list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                object.insert((*key).to_owned(), Value::String(joined));
+            }
+        }
+    }
+    filters
+}
+
+/// The session's parts, used only if they are 1..n with http(s) URLs adding
+/// up to the file.
+fn upload_parts(session: &Value, size: usize) -> Result<Vec<(u64, String, usize)>> {
+    let unusable = Error::Invalid("the batch upload session did not return usable upload parts");
+    if session
+        .get("uploadId")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err(unusable);
+    }
+    let list = session
+        .get("parts")
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or(Error::Invalid(
+            "the batch upload session did not return usable upload parts",
+        ))?;
+    let mut parts = Vec::with_capacity(list.len());
+    for (index, part) in list.iter().enumerate() {
+        let part_no = part.get("partNo").and_then(Value::as_u64);
+        let url = part.get("url").and_then(Value::as_str);
+        let bytes = part
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .and_then(|bytes| usize::try_from(bytes).ok());
+        match (part_no, url, bytes) {
+            (Some(no), Some(url), Some(bytes))
+                if no == index as u64 + 1
+                    && bytes > 0
+                    && (url.starts_with("https://") || url.starts_with("http://")) =>
+            {
+                parts.push((no, url.to_owned(), bytes));
+            }
+            _ => return Err(unusable),
+        }
+    }
+    if parts.iter().map(|(_, _, bytes)| bytes).sum::<usize>() != size {
+        return Err(unusable);
+    }
+    Ok(parts)
 }
 
 /// Member ids of a merged match, comma-separated (`None` for none).

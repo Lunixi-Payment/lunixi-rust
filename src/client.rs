@@ -219,8 +219,21 @@ impl Client {
         request: Request,
         accept: &'static str,
     ) -> Result<Response> {
+        self.send_as(request, accept, None).await
+    }
+    /// Same as `send_binary`, with `X-Actor-Id` (the person in the
+    /// organization acting) on endpoints that record a person's action.
+    pub(crate) async fn send_as(
+        &self,
+        request: Request,
+        accept: &'static str,
+        actor_id: Option<&str>,
+    ) -> Result<Response> {
         let path = request.path.clone();
-        let response = self.dispatch(request, accept, true).await?.response;
+        let response = self
+            .dispatch_as(request, accept, true, actor_id)
+            .await?
+            .response;
         if (200..300).contains(&response.status) || split_pending(&path, &response) {
             if crate::money::fiat_route(&path)
                 && let Some(value) = &response.envelope
@@ -242,7 +255,20 @@ impl Client {
         accept: &'static str,
         retry: bool,
     ) -> Result<Exchange> {
+        self.dispatch_as(request, accept, retry, None).await
+    }
+    /// `dispatch` with an optional `X-Actor-Id`.
+    pub(crate) async fn dispatch_as(
+        &self,
+        request: Request,
+        accept: &'static str,
+        retry: bool,
+        actor_id: Option<&str>,
+    ) -> Result<Exchange> {
         validate_path(&request.path)?;
+        if actor_id.is_some_and(|actor| !valid_actor_id(actor)) {
+            return Err(Error::Invalid("actor id (X-Actor-Id)"));
+        }
         if ![
             Method::GET,
             Method::POST,
@@ -306,6 +332,7 @@ impl Client {
                     body.as_deref(),
                     Headers {
                         idempotency_key: request.idempotency_key.as_deref(),
+                        actor_id,
                         token: Some(&token),
                         accept,
                     },
@@ -394,6 +421,46 @@ impl Client {
             request_id: None,
         })
     }
+    /// PUT of one bulk screening file part to its signed storage URL: only
+    /// the body (its length is set by the HTTP client), no access token,
+    /// signature or key. Returns the part's `ETag`, verbatim. Not retried.
+    pub(crate) async fn put_part(&self, url: &str, body: &[u8]) -> Result<String> {
+        let url = upload_url(url, self.inner.allow_insecure_localhost)?;
+        let mut response = self
+            .inner
+            .http
+            .request(Method::PUT, url)
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|_| Error::Transport)?;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return response
+                .headers()
+                .get("etag")
+                .and_then(|value| value.to_str().ok())
+                .filter(|etag| !etag.is_empty())
+                .map(str::to_owned)
+                .ok_or(Error::Api {
+                    status,
+                    code: "STORAGE_ETAG_MISSING".to_owned(),
+                    request_id: None,
+                });
+        }
+        let mut raw = vec![];
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if raw.len() + chunk.len() > 64 << 10 {
+                break;
+            }
+            raw.extend_from_slice(&chunk);
+        }
+        Err(Error::Api {
+            status,
+            code: storage_error_code(&raw).unwrap_or("HTTP_ERROR").to_owned(),
+            request_id: None,
+        })
+    }
     async fn access_token(&self) -> Result<Zeroizing<String>> {
         // Holding the async mutex across one auth request gives single-flight
         // acquisition. Cancellation drops the lock without claiming a token.
@@ -414,6 +481,7 @@ impl Client {
                 None,
                 Headers {
                     idempotency_key: None,
+                    actor_id: None,
                     token: None,
                     accept: JSON_ACCEPT,
                 },
@@ -456,6 +524,7 @@ impl Client {
     ) -> Result<Exchange> {
         let Headers {
             idempotency_key: key,
+            actor_id,
             token,
             accept,
         } = headers;
@@ -481,6 +550,9 @@ impl Client {
         }
         if let Some(k) = key {
             request = request.header("Idempotency-Key", k)
+        }
+        if let Some(actor) = actor_id {
+            request = request.header("X-Actor-Id", actor)
         }
         if let Some(t) = token {
             request = request.bearer_auth(t)
@@ -563,6 +635,7 @@ pub(crate) struct Exchange {
 /// Per-request headers of one exchange.
 struct Headers<'a> {
     idempotency_key: Option<&'a str>,
+    actor_id: Option<&'a str>,
     token: Option<&'a str>,
     accept: &'static str,
 }
@@ -579,6 +652,14 @@ fn is_loopback(url: &Url) -> bool {
 }
 /// An absolute HTTPS URL without credentials or fragment (HTTP only for an
 /// explicitly allowed loopback test host).
+/// The `X-Actor-Id` format the gateway accepts: 1–64 characters of letters,
+/// digits and `. _ @ + -`.
+pub(crate) fn valid_actor_id(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._@+-".contains(&b))
+}
 pub(crate) fn upload_url(value: &str, allow_insecure_localhost: bool) -> Result<Url> {
     let url = Url::parse(value).map_err(|_| Error::Invalid("upload URL"))?;
     let scheme_allowed = url.scheme() == "https"

@@ -26,10 +26,13 @@ pub const SPLIT_PAYMENT_FIELDS: &[&str] = &[
 pub const SPLIT_PAYMENT_LEG_FIELDS: &[&str] = &[
     "paymentMethod",
     "cardToken",
+    "card",
+    "cardRewardSelection",
     "amount",
     "force3D",
     "installment",
     "installmentQuoteToken",
+    "routing",
     "mobileBilling",
     "wallet",
     "promissoryNote",
@@ -124,11 +127,59 @@ pub(crate) fn validate_leg_blocks(leg: &Value) -> Result<()> {
             "split leg carries only its own method block (a card leg carries none)",
         ));
     }
-    if let Some(name) = own
-        && !given(leg, &name).is_some_and(Value::is_object)
+    if own.is_none()
+        && let Some(selection) = leg.get("cardRewardSelection")
+    {
+        let id = selection
+            .get("selectionId")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let amount = selection
+            .get("amountMinor")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !selection.as_object().is_some_and(|s| s.len() == 2)
+            || id.len() != 36
+            || amount.is_empty()
+            || amount.starts_with('0')
+            || !amount.bytes().all(|c| c.is_ascii_digit())
+            || !leg
+                .get("card")
+                .and_then(|c| c.get("cardNumber"))
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.is_empty())
+            || given(leg, "cardToken").is_some()
+            || leg.get("force3D").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(Error::Invalid(
+                "reward selection requires a positive minor string and new-card 2D sale",
+            ));
+        }
+    }
+    if own.is_some()
+        && ["card", "cardRewardSelection"]
+            .iter()
+            .any(|key| given(leg, key).is_some())
+    {
+        return Err(Error::Invalid(
+            "card fields cannot be used in a non-card split leg",
+        ));
+    }
+    if let Some(name) = own.as_deref()
+        && !given(leg, name).is_some_and(Value::is_object)
     {
         return Err(Error::Invalid("split leg requires its method block"));
     }
+    let block_provider = own
+        .as_deref()
+        .and_then(|name| leg.get(name))
+        .and_then(|block| block.get("providerCode"))
+        .and_then(Value::as_str);
+    crate::routing_pin::validate_routing_field(
+        &Value::Object(leg.clone()),
+        Some(method.unwrap_or(payment_method::CARD)),
+        block_provider,
+    )?;
     Ok(())
 }
 

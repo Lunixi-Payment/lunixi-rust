@@ -66,6 +66,9 @@ operations! { client, a;
     "payments.get" => payments.get("p");
     "payments.list" => payments.list(vec![]);
     "payments.listPaymentMethods" => payments.list_payment_methods(None);
+    "payments.listCardRewards" => payments.list_card_rewards(&a.body);
+    "payments.queryCardRewards" => payments.query_card_rewards(&a.body);
+    "payments.connections.list" => payments / connections.list(None);
     "payments.capture" => payments.capture("p", None, "k");
     "payments.refund" => payments.refund("p", None, None, "k");
     "payments.void" => payments.void("p", "k");
@@ -98,6 +101,7 @@ operations! { client, a;
     "fraud.decisions.list" => fraud.decisions(vec![]);
     "fraud.decisions.get" => fraud.decision("t");
     "fraud.decisions.latestForPayment" => fraud.latest_for_payment("p");
+    "fraud.ukClaims.open" => fraud / uk_claims.open(a.body.clone(), "a");
     "paymentLinks.create" => payment_links.create(&a.link, "k");
     "paymentLinks.list" => payment_links.list(vec![]);
     "paymentLinks.get" => payment_links.get("l");
@@ -259,6 +263,18 @@ operations! { client, a;
     "bankConnect.transfers.create" => bank_connect/transfers.create(&a.body, None);
     "bankConnect.transfers.list" => bank_connect/transfers.list(&a.body);
     "bankConnect.transfers.get" => bank_connect/transfers.get("x");
+    "bankConnect.transfers.preview" => bank_connect/transfers.preview(&a.body);
+    "bankConnect.transferRecipients.list" => bank_connect/transfer_recipients.list(&a.body);
+    "bankConnect.transferRecipients.create" => bank_connect/transfer_recipients.create(&a.body);
+    "bankConnect.transferRecipients.update" => bank_connect/transfer_recipients.update("x", &a.body);
+    "bankConnect.transferRecipients.delete" => bank_connect/transfer_recipients.delete("x");
+    "bankConnect.posAccounts.listAccounts" => bank_connect/pos_accounts.list_accounts(&a.body);
+    "bankConnect.posAccounts.getAccount" => bank_connect/pos_accounts.get_account("x");
+    "bankConnect.posAccounts.listTerminals" => bank_connect/pos_accounts.list_terminals("x", &a.body);
+    "bankConnect.posAccounts.listTransactions" => bank_connect/pos_accounts.list_transactions("x", &a.body);
+    "bankConnect.posAccounts.listStatement" => bank_connect/pos_accounts.list_statement("x", &a.body);
+    "bankConnect.posAccounts.getDaySummary" => bank_connect/pos_accounts.get_day_summary("x", "2026-12-01");
+    "bankConnect.posAccounts.requestSync" => bank_connect/pos_accounts.request_sync("x");
     "bankConnect.fx.listRates" => bank_connect/fx.list_rates("x");
     "bankConnect.fx.createQuote" => bank_connect/fx.create_quote(&a.body);
     "bankConnect.fx.createOrder" => bank_connect/fx.create_order(&a.body, None);
@@ -266,6 +282,7 @@ operations! { client, a;
     "bankConnect.fx.getOrder" => bank_connect/fx.get_order("x");
     "sanction.screenName" => sanction.screen_name(&a.body);
     "sanction.screenWallet" => sanction.screen_wallet(&a.body);
+    "sanction.screenWebsite" => sanction.screen_website(&a.body);
     "sanction.screenAccount" => sanction.screen_account(&a.body);
     "sanction.screenTransaction" => sanction.screen_transaction(&a.body);
     "sanction.screenPublicProcurementBan" => sanction.screen_public_procurement_ban(&a.body);
@@ -283,6 +300,24 @@ operations! { client, a;
     "sanction.getIndirectExposure" => sanction.get_indirect_exposure("x", None, &[]);
     "sanction.getOwnershipAggregation" => sanction.get_ownership_aggregation("x", None, &[]);
     "sanction.listBlacklistEntries" => sanction.list_blacklist_entries(&a.body);
+    "sanction.listCatalog" => sanction.list_catalog(&a.body);
+    "sanction.createBatch" => sanction.create_batch(&a.body, "a", None);
+    "sanction.appendBatchRows" => sanction.append_batch_rows("x", &a.body, "a");
+    "sanction.createBatchUploadSession" => sanction.create_batch_upload_session("x", &a.body, "a");
+    "sanction.completeBatchUpload" => sanction.complete_batch_upload("x", &a.body, "a");
+    "sanction.uploadBatchFile" => sanction.upload_batch_file("x", "f.csv", b"x", "a");
+    "sanction.setBatchColumnMapping" => sanction.set_batch_column_mapping("x", &a.body, "a");
+    "sanction.getBatchValidation" => sanction.get_batch_validation("x");
+    "sanction.getBatchEstimate" => sanction.get_batch_estimate("x");
+    "sanction.submitBatch" => sanction.submit_batch("x", "0", "a");
+    "sanction.cancelBatch" => sanction.cancel_batch("x", &a.body, "a");
+    "sanction.listBatches" => sanction.list_batches(&a.body);
+    "sanction.getBatch" => sanction.get_batch("x");
+    "sanction.listBatchResults" => sanction.list_batch_results("x", &a.body);
+    "sanction.getBatchResultRow" => sanction.get_batch_result_row("x", 1);
+    "sanction.getBatchReportUrl" => sanction.get_batch_report_url("x", "pdf", None);
+    "sanction.eraseBatch" => sanction.erase_batch("x", &a.body, "a");
+    "sanction.getBatchErasureCertificate" => sanction.get_batch_erasure_certificate("x");
     "insurance.listProducts" => insurance.list_products(&a.body);
     "insurance.searchProducts" => insurance.search_products(&a.body);
     "insurance.listReferenceValues" => insurance.list_reference_values("CITY", &a.body);
@@ -311,6 +346,7 @@ operations! { client, a;
     "subscriptions.cancel" => subscriptions.cancel("x", true, None);
     "subscriptions.pause" => subscriptions.pause("x", None);
     "subscriptions.resume" => subscriptions.resume("x");
+    "subscriptions.updateRouting" => subscriptions.update_routing("x", None, None);
     "subscriptions.changePlan" => subscriptions.change_plan("x", &a.body, None);
     "subscriptions.auditLogs" => subscriptions.audit_logs("x", &a.body);
     "subscriptions.plans.create" => subscriptions/plans.create(&a.body, None);
@@ -718,6 +754,13 @@ fn value_sets_match_the_catalog_enums() {
             "BuyerFieldRequirement",
             buyer_field_requirement::ALL,
         ),
+        ("bank-connect", "BankPosChannel", bank_pos_channel::ALL),
+        (
+            "bank-connect",
+            "BankPosTransactionSource",
+            bank_pos_transaction_source::ALL,
+        ),
+        ("bank-connect", "BankPosDayStatus", bank_pos_day_status::ALL),
     ];
     for (product, name, values) in enums {
         let Some(group) = group(product, name) else {
@@ -856,6 +899,51 @@ fn value_lists_match_the_catalog() {
             "bank-connect",
             "BankTransferEvents.ALL".into(),
             BANK_TRANSFER_EVENT_TYPES,
+        ),
+        (
+            "bank-connect",
+            "BANK_POS_EVENT_TYPES".into(),
+            BANK_POS_EVENT_TYPES,
+        ),
+        (
+            "bank-connect",
+            "BankPosEvents.ALL".into(),
+            BANK_POS_EVENT_TYPES,
+        ),
+        (
+            "bank-connect",
+            "BankPosRecordStatus.ALL".into(),
+            bank_pos_record_status::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankPosTransactionType.ALL".into(),
+            bank_pos_transaction_type::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankTransferArrival.ALL".into(),
+            bank_transfer_arrival::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankFastStatus.ALL".into(),
+            bank_fast_status::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankTransferPreviewNote.ALL".into(),
+            bank_transfer_preview_note::ALL,
+        ),
+        (
+            "bank-connect",
+            "BANK_TRANSFER_RECEIVER_FIELDS".into(),
+            BANK_TRANSFER_RECEIVER_FIELDS,
+        ),
+        (
+            "bank-connect",
+            "BankTransferRoutes.RECEIVER_FIELDS".into(),
+            BANK_TRANSFER_RECEIVER_FIELDS,
         ),
         (
             "sanction",
@@ -1026,6 +1114,21 @@ fn value_lists_match_the_catalog() {
             SUBSCRIPTION_EVENT_TYPES,
         ),
         (
+            "subscriptions",
+            "SUBSCRIPTION_ROUTING_FIELDS",
+            lunixi::SUBSCRIPTION_ROUTING_FIELDS,
+        ),
+        (
+            "subscriptions",
+            "SUBSCRIPTION_ROUTING_BLOCK_FIELDS",
+            lunixi::SUBSCRIPTION_ROUTING_BLOCK_FIELDS,
+        ),
+        (
+            "subscriptions",
+            "SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS",
+            lunixi::SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS,
+        ),
+        (
             "kyc",
             "AchievedAssurance.DOMAINS",
             kyc_assurance_domain::ALL,
@@ -1091,6 +1194,9 @@ fn value_lists_match_the_catalog() {
             filters,
         ));
     }
+    for (route, filters) in BANK_POS_FILTERS {
+        lists.push(("bank-connect", format!("BANK_POS_FILTERS.{route}"), filters));
+    }
     for (route, filters) in INSURANCE_FILTERS {
         lists.push(("insurance", format!("INSURANCE_FILTERS.{route}"), filters));
     }
@@ -1126,6 +1232,11 @@ fn patterns_match_the_catalog() {
             "bank-connect",
             "BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN",
             BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN,
+        ),
+        (
+            "bank-connect",
+            "BANK_POS_CARD_BRAND_PATTERN",
+            BANK_POS_CARD_BRAND_PATTERN,
         ),
         (
             "insurance",

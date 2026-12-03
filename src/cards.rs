@@ -46,6 +46,11 @@ pub struct InstallmentOptionsRequest {
         serialize_with = "ascending_installments"
     )]
     pub enabled_installments: Option<Vec<u8>>,
+    /// The same pin you will charge with: the table is computed for the
+    /// pinned target and the quote token is bound to the pin (another pin:
+    /// 422 `installment.quote.pin_mismatch`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<crate::RoutingPin>,
 }
 impl fmt::Debug for InstallmentOptionsRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -59,6 +64,7 @@ impl fmt::Debug for InstallmentOptionsRequest {
             .field("installment", &self.installment)
             .field("card_brand", &self.card_brand)
             .field("enabled_installments", &self.enabled_installments)
+            .field("routing", &self.routing)
             .finish()
     }
 }
@@ -72,6 +78,7 @@ impl InstallmentOptionsRequest {
             installment: None,
             card_brand: None,
             enabled_installments: None,
+            routing: None,
         }
     }
     /// The card's BIN or number prefix (6–19 digits).
@@ -94,7 +101,15 @@ impl InstallmentOptionsRequest {
         self.enabled_installments = Some(counts);
         self
     }
+    /// The same routing pin you will charge with.
+    pub fn with_routing(mut self, routing: crate::RoutingPin) -> Self {
+        self.routing = Some(routing);
+        self
+    }
     fn validate(&self) -> Result<()> {
+        if let Some(pin) = &self.routing {
+            pin.validate()?;
+        }
         money(&self.amount)?;
         currency(&self.currency)?;
         if let Some(value) = &self.bin_or_pan {
