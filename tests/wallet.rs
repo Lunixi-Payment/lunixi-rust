@@ -25,7 +25,7 @@ fn transfer() -> Value {
 
 #[test]
 fn route_table_lookup() {
-    assert_eq!(WALLET_ROUTES.len(), 60);
+    assert_eq!(WALLET_ROUTES.len(), 65);
     let route = wallet_route("completeW2W").unwrap();
     assert_eq!(route.method, "POST");
     assert!(route.idempotency_key);

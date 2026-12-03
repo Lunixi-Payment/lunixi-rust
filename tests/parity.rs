@@ -46,6 +46,16 @@ macro_rules! operations {
     };
 }
 
+/// Catalog operations that are plain (not `async`) Rust methods: compiled in
+/// [`compile_every_sync_operation`], checked like [`OPERATIONS`].
+const SYNC_OPERATIONS: &[(&str, &str)] = &[("wallet.portal", "portal")];
+
+#[allow(dead_code)]
+fn compile_every_sync_operation(client: &Client) {
+    let store = lunixi::InMemoryWalletCustomerTokenStore::new();
+    let _ = client.wallet().portal("customer", &store);
+}
+
 #[allow(dead_code)]
 struct Args {
     intent: IntentRequest,
@@ -85,6 +95,8 @@ operations! { client, a;
     "payments.getSplitPayment" => payments.get_split("s");
     "payments.listSplitPayments" => payments.list_splits(vec![]);
     "payments.refundSplitPayment" => payments.refund_split("s", "1", None, "k");
+    "payments.refundToWallet" => payments.refund_to_wallet("p", &a.body, "k");
+    "payments.refundToWalletEligibility" => payments.refund_to_wallet_eligibility("p", &a.body);
     "payments.binInfo" => payments.bin_info("411111");
     "payments.installmentOptions" => payments.installment_options(&a.installments);
     "payments.cardTaxonomy" => payments.card_taxonomy();
@@ -191,6 +203,11 @@ operations! { client, a;
     "physicalPosManagement.updateTerminalAcquirer" => physical_pos_management.update_terminal_acquirer("x", &a.body);
     "physicalPosManagement.updateTerminalProvider" => physical_pos_management.update_terminal_provider("x", &a.body);
     "wallet.ping" => wallet.ping();
+    "wallet.customerSessions.start" => wallet/customer_sessions.start(&a.body, "k", None);
+    "wallet.customerSessions.resend" => wallet/customer_sessions.resend(&a.body, None, None);
+    "wallet.customerSessions.complete" => wallet/customer_sessions.complete(&a.body, None, None);
+    "wallet.customerSessions.refresh" => wallet/customer_sessions.refresh("at_custr_x", None);
+    "wallet.customerSessions.revoke" => wallet/customer_sessions.revoke(&a.body, None);
     "wallet.programs.listMine" => wallet/programs.list_mine();
     "wallet.programs.setCollectionAnchor" => wallet/programs.set_collection_anchor("x", &a.body);
     "wallet.endUsers.create" => wallet/end_users.create(&a.body, "k");
@@ -531,13 +548,18 @@ fn required_catalog_operations_exist() {
                 Some(Value::String(name)) => name.clone(),
                 _ => snake(op.rsplit('.').next().unwrap()),
             };
+            let pair = (op.as_str(), expected.as_str());
             assert!(
-                OPERATIONS.contains(&(op.as_str(), expected.as_str())),
+                OPERATIONS.contains(&pair) || SYNC_OPERATIONS.contains(&pair),
                 "required operation {op} is not implemented as `{expected}`"
             );
             checked += 1;
         }
-        for (op, _) in OPERATIONS.iter().filter(|(op, _)| op.starts_with(prefix)) {
+        for (op, _) in OPERATIONS
+            .iter()
+            .chain(SYNC_OPERATIONS)
+            .filter(|(op, _)| op.starts_with(prefix))
+        {
             assert!(
                 operations.contains_key(*op),
                 "{op} is listed here but not in the {product} catalog"
@@ -547,7 +569,7 @@ fn required_catalog_operations_exist() {
     if every_product {
         assert_eq!(
             checked,
-            OPERATIONS.len(),
+            OPERATIONS.len() + SYNC_OPERATIONS.len(),
             "every listed operation is required"
         );
     }

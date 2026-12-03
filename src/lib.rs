@@ -28,6 +28,7 @@ mod physical_pos;
 pub mod product_category;
 mod promissory_note;
 mod reference;
+mod refund_to_wallet;
 mod route_request;
 mod route_table;
 mod routing_pin;
@@ -62,7 +63,7 @@ pub use bank_connect::{
 pub use canonical::{canonical_json, canonical_request, digest, parse_json_strict};
 pub use cards::{InstallmentOptionsRequest, StoreCardRequest};
 pub use client::{Client, Config, Method, Request, Response};
-pub use error::{Error, Result};
+pub use error::{Error, Result, WalletCustomerSessionErrorKind};
 pub use fraud::{FRAUD_EVENT_BATCH_LIMIT, FRAUD_EVENT_TYPES, Fraud, FraudUkClaims, fraud_events};
 pub use identity::{
     IDENTITY_ANALYZE_FIELDS, IDENTITY_ROUTES, Identity, identity_link_reasons,
@@ -165,13 +166,27 @@ pub use uk_claim::{
     UK_CLAIM_SCAM_TYPES, UK_CLAIM_SCHEMES,
 };
 pub use wallet::{
-    WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS, WALLET_AMOUNT_PATTERN,
-    WALLET_IDEMPOTENCY_KEY_MAX, WALLET_NESTED_FIELDS, WALLET_ROUTES, Wallet, WalletAccounts,
-    WalletBulkPayouts, WalletCorporate, WalletDeposits, WalletEndUsers, WalletFees,
-    WalletOperations, WalletPayments, WalletPrograms, WalletQr, WalletQrImage, WalletTopups,
-    WalletTransfers, WalletWithdrawals, wallet_account_type, wallet_bulk_target_type,
-    wallet_corporate_account_status, wallet_end_user_status, wallet_kyc_level, wallet_otp_channel,
-    wallet_qr_image_format, wallet_qr_type, wallet_route,
+    InMemoryWalletCustomerTokenStore, WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS,
+    WALLET_AMOUNT_PATTERN, WALLET_CLIENT_INSTANCE_ID_PATTERN, WALLET_CLIENT_LABEL_PATTERN,
+    WALLET_CUSTOMER_CONTACT_EMAIL_MAX, WALLET_CUSTOMER_CONTACT_FIELDS,
+    WALLET_CUSTOMER_PASSWORD_POLICY_CODES, WALLET_CUSTOMER_SESSION_RULES,
+    WALLET_IDEMPOTENCY_KEY_MAX, WALLET_LOCALE_PATTERN, WALLET_NESTED_FIELDS,
+    WALLET_PORTAL_ACTION_CODE_PATTERN, WALLET_PORTAL_ACTION_KEY_PATTERN,
+    WALLET_PORTAL_AMOUNT_FIELDS, WALLET_PORTAL_CONTACT_CHANGE_KEY_PATTERN,
+    WALLET_PORTAL_CONTACT_CODE_PATTERN, WALLET_PORTAL_DEFAULT_REFRESH_SKEW_SECONDS,
+    WALLET_PORTAL_PHONE_VERIFICATION_KEY_PATTERN, WALLET_PORTAL_ROUTES, WALLET_ROUTES,
+    WALLET_SESSION_CODE_PATTERN, Wallet, WalletAccounts, WalletBulkPayouts, WalletCharClass,
+    WalletCorporate, WalletCustomerSessionInfo, WalletCustomerSessions, WalletCustomerTokenRecord,
+    WalletCustomerTokenStore, WalletDeposits, WalletEndUsers, WalletFees, WalletFieldRule,
+    WalletOperations, WalletPayments, WalletPortal, WalletPrograms, WalletQr, WalletQrImage,
+    WalletTopups, WalletTransfers, WalletWithdrawals, wallet_account_type, wallet_bulk_target_type,
+    wallet_corporate_account_status, wallet_customer_attach_status,
+    wallet_customer_enrollment_status, wallet_customer_identity_status,
+    wallet_customer_session_delivery_channel, wallet_customer_session_error_code,
+    wallet_customer_session_otp_purpose, wallet_customer_session_revoke_reason,
+    wallet_end_user_status, wallet_kyc_level, wallet_otp_channel, wallet_portal_key_rule,
+    wallet_portal_pass_through, wallet_portal_route, wallet_portal_rules, wallet_qr_image_format,
+    wallet_qr_type, wallet_route, wallet_route_rules,
 };
 pub use webhook::{WebhookEvent, WebhookVerifier};
 
@@ -193,6 +208,11 @@ pub use promissory_note::{
     promissory_note_status,
 };
 pub use reference::Reference;
+pub use refund_to_wallet::{
+    REFUND_TO_WALLET_ELIGIBILITY_FIELDS, REFUND_TO_WALLET_FIELDS,
+    WALLET_PARTIAL_REFUND_UNSUPPORTED, refund_to_wallet_eligibility_reason,
+    refund_to_wallet_match_strength, refund_to_wallet_matched_by,
+};
 pub use split_payment::{
     LIST_SPLIT_PAYMENTS_FILTERS, SPLIT_LEG_BLOCK_FIELDS, SPLIT_LEG_EVENTS_SUBSCRIPTION,
     SPLIT_PAYMENT_FIELDS, SPLIT_PAYMENT_LEG_FIELDS, split_payment_events,

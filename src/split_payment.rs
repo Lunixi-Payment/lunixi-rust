@@ -138,16 +138,16 @@ pub(crate) fn validate_leg_blocks(leg: &Value) -> Result<()> {
             .get("amountMinor")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if !selection.as_object().is_some_and(|s| s.len() == 2)
+        if selection.as_object().is_none_or(|s| s.len() != 2)
             || id.len() != 36
             || amount.is_empty()
             || amount.starts_with('0')
             || !amount.bytes().all(|c| c.is_ascii_digit())
-            || !leg
+            || leg
                 .get("card")
                 .and_then(|c| c.get("cardNumber"))
                 .and_then(Value::as_str)
-                .is_some_and(|p| !p.is_empty())
+                .is_none_or(str::is_empty)
             || given(leg, "cardToken").is_some()
             || leg.get("force3D").and_then(Value::as_bool) == Some(true)
         {

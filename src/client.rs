@@ -69,6 +69,9 @@ struct Inner {
     max_response: usize,
     allow_insecure_localhost: bool,
     token: Mutex<Option<Token>>,
+    /// Wallet customer session refreshes in flight, one per customer key,
+    /// shared by every portal facade of this client.
+    wallet_refresh: crate::wallet::WalletRefreshFlights,
 }
 /// Cloneable asynchronous client. Clones share the token cache and HTTP pool.
 #[derive(Clone)]
@@ -195,11 +198,16 @@ impl Client {
                 max_response: config.max_response_bytes,
                 allow_insecure_localhost: config.allow_insecure_localhost,
                 token: Mutex::new(None),
+                wallet_refresh: crate::wallet::WalletRefreshFlights::default(),
             }),
         })
     }
     pub(crate) fn allow_insecure_localhost(&self) -> bool {
         self.inner.allow_insecure_localhost
+    }
+    /// The wallet customer session refreshes in flight of this client.
+    pub(crate) fn wallet_refresh_flights(&self) -> &crate::wallet::WalletRefreshFlights {
+        &self.inner.wallet_refresh
     }
     /// Clears the token cache. Key rotation requires a new Client.
     pub async fn invalidate_token(&self) {
@@ -265,9 +273,40 @@ impl Client {
         retry: bool,
         actor_id: Option<&str>,
     ) -> Result<Exchange> {
+        self.dispatch_with(
+            request,
+            accept,
+            SendOptions {
+                retry,
+                actor_id,
+                ..SendOptions::default()
+            },
+        )
+        .await
+    }
+    /// `dispatch` with every per-request option (see [`SendOptions`]).
+    pub(crate) async fn dispatch_with(
+        &self,
+        request: Request,
+        accept: &'static str,
+        options: SendOptions<'_>,
+    ) -> Result<Exchange> {
+        let SendOptions {
+            retry,
+            actor_id,
+            bearer,
+            reauth,
+            end_user_ip,
+        } = options;
         validate_path(&request.path)?;
         if actor_id.is_some_and(|actor| !valid_actor_id(actor)) {
             return Err(Error::Invalid("actor id (X-Actor-Id)"));
+        }
+        if bearer.is_some_and(|token| !safe_header(token, 8192)) {
+            return Err(Error::Invalid("bearer token"));
+        }
+        if end_user_ip.is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_err()) {
+            return Err(Error::Invalid("end-user IP (IPv4 or IPv6)"));
         }
         if ![
             Method::GET,
@@ -323,7 +362,10 @@ impl Client {
         let mut refreshed = false;
         let mut retries = 0;
         loop {
-            let token = self.access_token().await?;
+            let token = match bearer {
+                Some(customer) => Zeroizing::new(customer.to_owned()),
+                None => self.access_token().await?,
+            };
             let result = self
                 .exchange(
                     &request.method,
@@ -335,6 +377,7 @@ impl Client {
                         actor_id,
                         token: Some(&token),
                         accept,
+                        end_user_ip,
                     },
                 )
                 .await;
@@ -345,7 +388,13 @@ impl Client {
                 {
                     return Ok(answer);
                 }
-                Ok(answer) if answer.response.status == 401 && safe && !refreshed => {
+                Ok(answer)
+                    if answer.response.status == 401
+                        && safe
+                        && !refreshed
+                        && reauth
+                        && bearer.is_none() =>
+                {
                     let mut cache = self.inner.token.lock().await;
                     if cache
                         .as_ref()
@@ -484,6 +533,7 @@ impl Client {
                     actor_id: None,
                     token: None,
                     accept: JSON_ACCEPT,
+                    end_user_ip: None,
                 },
             )
             .await?
@@ -527,6 +577,7 @@ impl Client {
             actor_id,
             token,
             accept,
+            end_user_ip,
         } = headers;
         let nonce = Uuid::new_v4().to_string();
         let date = crate::timestamp::format_rfc3339_millis(std::time::SystemTime::now());
@@ -553,6 +604,9 @@ impl Client {
         }
         if let Some(actor) = actor_id {
             request = request.header("X-Actor-Id", actor)
+        }
+        if let Some(ip) = end_user_ip {
+            request = request.header("X-Lunixi-End-User-Ip", ip)
         }
         if let Some(t) = token {
             request = request.bearer_auth(t)
@@ -638,6 +692,34 @@ struct Headers<'a> {
     actor_id: Option<&'a str>,
     token: Option<&'a str>,
     accept: &'static str,
+    end_user_ip: Option<&'a str>,
+}
+/// Per-request options of `dispatch_with`.
+#[derive(Clone, Copy)]
+pub(crate) struct SendOptions<'a> {
+    /// Automatic retries of a GET or a keyed request (`false`: one attempt).
+    pub(crate) retry: bool,
+    /// `X-Actor-Id`.
+    pub(crate) actor_id: Option<&'a str>,
+    /// Sent as `Authorization: Bearer` instead of the merchant access token
+    /// (the wallet customer session); a 401 is then returned, never answered
+    /// by minting a merchant token.
+    pub(crate) bearer: Option<&'a str>,
+    /// `false`: a 401 is returned at once (a verdict on the request).
+    pub(crate) reauth: bool,
+    /// `X-Lunixi-End-User-Ip` (a signal only; not signed).
+    pub(crate) end_user_ip: Option<&'a str>,
+}
+impl Default for SendOptions<'_> {
+    fn default() -> Self {
+        Self {
+            retry: true,
+            actor_id: None,
+            bearer: None,
+            reauth: true,
+            end_user_ip: None,
+        }
+    }
 }
 fn is_loopback(url: &Url) -> bool {
     url.host_str().is_some_and(|h| {
@@ -754,6 +836,10 @@ pub(crate) fn valid_id(s: &str) -> Result<&str> {
 /// they are the only `/api/panel/` paths a merchant key may call.
 pub(crate) const PORTAL_PANEL_BASE: &str = "/api/panel/v1/subscriptions/portal";
 const PORTAL_PANEL_PREFIX: &str = "/api/panel/v1/subscriptions/portal/";
+/// The wallet customer portal routes (`/api/portal/v1/wallet/me/*`), called
+/// with a customer session's bearer token and the merchant key's signature.
+pub(crate) const WALLET_PORTAL_BASE: &str = "/api/portal/v1/wallet";
+const WALLET_PORTAL_PREFIX: &str = "/api/portal/v1/wallet/";
 fn validate_path(path: &str) -> Result<()> {
     // An encoded slash (`a%2Fb` in an identifier) must not hide a `..`
     // segment or the auth routes from the checks below.
@@ -764,7 +850,9 @@ fn validate_path(path: &str) -> Result<()> {
     {
         return Err(Error::Invalid("merchant API path"));
     }
-    let merchant = path.starts_with("/api/v1/") || path.starts_with(PORTAL_PANEL_PREFIX);
+    let merchant = path.starts_with("/api/v1/")
+        || path.starts_with(PORTAL_PANEL_PREFIX)
+        || path.starts_with(WALLET_PORTAL_PREFIX);
     if !merchant
         || path.len() > 4096
         || path.contains("//")
@@ -906,7 +994,7 @@ fn financial_mutation(path: &str) -> bool {
         || path == "/api/v1/payments/marketplace/intents"
         || path == "/api/v1/payments/split"
         || (path.starts_with("/api/v1/payments/")
-            && ["/capture", "/refund", "/void"]
+            && ["/capture", "/refund", "/refund-to-wallet", "/void"]
                 .iter()
                 .any(|suffix| path.ends_with(suffix)))
 }

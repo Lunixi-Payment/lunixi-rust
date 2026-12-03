@@ -56,6 +56,8 @@ pub struct Route {
     pub optional_body: bool,
     /// Any scalar filter is accepted (the list has no fixed filter set).
     pub any_query: bool,
+    /// Query parameters the gateway requires (a subset of `query`).
+    pub required_query: &'static [&'static str],
 }
 impl Route {
     pub(crate) const fn new(name: &'static str, method: &'static str, path: &'static str) -> Self {
@@ -75,6 +77,7 @@ impl Route {
             free_body: false,
             optional_body: false,
             any_query: false,
+            required_query: &[],
         }
     }
     pub(crate) const fn with_key(mut self) -> Self {
@@ -124,6 +127,10 @@ impl Route {
     }
     pub(crate) const fn with_any_query(mut self) -> Self {
         self.any_query = true;
+        self
+    }
+    pub(crate) const fn with_required_query(mut self, required: &'static [&'static str]) -> Self {
+        self.required_query = required;
         self
     }
     /// `true` when the route takes a JSON body (a field list or a free body).
@@ -372,7 +379,7 @@ pub(crate) fn key_rule(path: &str) -> fn(&str) -> bool {
         crate::physical_pos::valid_idempotency_key
     } else if under(path, "/api/v1/bank-connect") || under(path, "/api/v1/insurance") {
         valid_printable_key
-    } else if under(path, "/api/v1/wallet") {
+    } else if under(path, "/api/v1/wallet") || under(path, crate::client::WALLET_PORTAL_BASE) {
         valid_wallet_key
     } else if crate::sanction::is_screening_path(path) {
         crate::sanction::valid_screening_key

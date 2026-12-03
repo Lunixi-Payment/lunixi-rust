@@ -1,11 +1,15 @@
 //! `client.wallet()`: the merchant server-to-server wallet surface.
 
+use super::customer_tokens::WalletCustomerTokenStore;
+use super::portal::WalletPortal;
+use super::rules::{apply_rules, checked_query, customer_contact, end_user_ip, wallet_route_rules};
 use super::values::{
     WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS, WALLET_NESTED_FIELDS, WALLET_ROUTES,
     wallet_qr_image_format,
 };
 use crate::{
     Client, Error, Request, Response, Result,
+    client::{JSON_ACCEPT, SendOptions, error_code},
     route_table::{
         CursorPage, Route, check_fields, fill_path, find, minor_text, object_of, query_pairs,
         to_page, unwrap, valid_wallet_key,
@@ -109,6 +113,33 @@ sub_facades! {
     WalletQr => qr;
     /// Bulk payouts (maker-checker: the approver is a different key).
     WalletBulkPayouts => bulk_payouts;
+    /// Merchant-vouched customer session (`/api/v1/wallet/customer-sessions`,
+    /// permission `wallet:customer-session:create`). The end user must have
+    /// been created with `customerContact`; the code goes to that pinned
+    /// contact over the channel the platform picks (no channel parameter).
+    /// All five calls are sent once (no automatic retry after a 5xx or a
+    /// network error) and a 401 is a verdict on the request, never answered
+    /// by sending again. `end_user_ip` is sent as `X-Lunixi-End-User-Ip`.
+    WalletCustomerSessions => customer_sessions;
+}
+
+impl<'a> Wallet<'a> {
+    /// The customer's own portal routes (`/api/portal/v1/wallet/me/*`) with a
+    /// merchant-vouched session stored under `customer_key` in `token_store`.
+    /// Every call carries `Authorization: Bearer <accessToken>` and the
+    /// Ed25519 signature of this client's key; the merchant access token is
+    /// never sent. `customer_key`: 1–512 characters (for example
+    /// `"{programId}:{externalCustomerId}"`).
+    pub fn portal<'s, S: WalletCustomerTokenStore>(
+        &self,
+        customer_key: &str,
+        token_store: &'s S,
+    ) -> Result<WalletPortal<'s, S>>
+    where
+        'a: 's,
+    {
+        WalletPortal::new(self.client, token_store, customer_key)
+    }
 }
 
 impl Wallet<'_> {
@@ -902,6 +933,106 @@ impl WalletBulkPayouts<'_> {
     }
 }
 
+impl WalletCustomerSessions<'_> {
+    /// Sends the code to the pinned contact (`POST /customer-sessions`; key
+    /// required): `{programId, externalCustomerId, clientInstanceId,
+    /// clientLabel, locale, password?}`. `password` (the wallet password) is
+    /// required when the customer is ACTIVE (signing in again, or an end user
+    /// whose enrollment answered `LINKED_EXISTING`). Answer: `{challengeId,
+    /// destinationMasked, deliveryChannel, expiresAt, codeLength,
+    /// resendAvailableAt, passwordSetupRequired, otpPurpose}`.
+    pub async fn start(
+        &self,
+        request: &Value,
+        idempotency_key: &str,
+        end_user_ip: Option<&str>,
+    ) -> Result<Value> {
+        call_session(
+            self.client,
+            "startCustomerSession",
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+            end_user_ip,
+        )
+        .await
+    }
+    /// Sends the same challenge's code again (`POST /customer-sessions/resend`;
+    /// key optional): `{programId, externalCustomerId, clientInstanceId,
+    /// challengeId, locale?}`.
+    pub async fn resend(
+        &self,
+        request: &Value,
+        idempotency_key: Option<&str>,
+        end_user_ip: Option<&str>,
+    ) -> Result<Value> {
+        call_session(
+            self.client,
+            "resendCustomerSession",
+            &Value::Null,
+            Some(request),
+            idempotency_key,
+            end_user_ip,
+        )
+        .await
+    }
+    /// Consumes the code (`POST /customer-sessions/complete`; key optional):
+    /// `{programId, externalCustomerId, clientInstanceId, challengeId, code,
+    /// newPassword?, locale?}`; `newPassword` on first activation. Returns the
+    /// tokens: store them with `portal(…).save_session(&answer)`.
+    /// [`Error::WalletCustomerSessionNotIssued`] = no session was opened;
+    /// start again.
+    pub async fn complete(
+        &self,
+        request: &Value,
+        idempotency_key: Option<&str>,
+        end_user_ip: Option<&str>,
+    ) -> Result<Value> {
+        call_session(
+            self.client,
+            "completeCustomerSession",
+            &Value::Null,
+            Some(request),
+            idempotency_key,
+            end_user_ip,
+        )
+        .await
+    }
+    /// Rotates the tokens (`POST /customer-sessions/refresh`), signed with
+    /// the key that opened the session. Re-sending a refresh token the
+    /// gateway already rotated revokes the session
+    /// ([`WalletCustomerSessionErrorKind::RefreshReused`](crate::WalletCustomerSessionErrorKind)).
+    /// Prefer the portal, which serialises refreshes per customer.
+    pub async fn refresh(&self, refresh_token: &str, end_user_ip: Option<&str>) -> Result<Value> {
+        let body = json!({ "refreshToken": refresh_token });
+        call_session(
+            self.client,
+            "refreshCustomerSession",
+            &Value::Null,
+            Some(&body),
+            None,
+            end_user_ip,
+        )
+        .await
+    }
+    /// Ends this installation's access (`DELETE /customer-sessions`, the
+    /// target in the query, no body): `{programId, externalCustomerId,
+    /// clientInstanceId, reason?}` (`wallet_customer_session_revoke_reason`;
+    /// the gateway's default is `WALLET_DETACHED`). Idempotent:
+    /// [`Error::WalletCustomerRevokeIncomplete`] = send the same call again.
+    pub async fn revoke(&self, target: &Value, end_user_ip: Option<&str>) -> Result<Value> {
+        call_session(
+            self.client,
+            "revokeCustomerSession",
+            target,
+            None,
+            None,
+            end_user_ip,
+        )
+        .await
+    }
+}
+
 // ── Plumbing ────────────────────────────────────────────────────────────────
 
 fn body_or_empty(request: &Value) -> Value {
@@ -974,9 +1105,15 @@ fn checked_object(
 }
 
 /// Checks a body against its route: known fields only, required fields
-/// present, amounts as minor-unit text, nested rows element by element.
+/// present, field rules, amounts as minor-unit text, nested rows element by
+/// element, `customerContact`.
 fn check_body(route: &Route, body: &Value) -> Result<Value> {
     let mut plain = checked_object(body, route.required, route.optional)?;
+    apply_rules(wallet_route_rules(route.name), &mut plain)?;
+    if let Some(contact) = plain.get("customerContact") {
+        let contact = customer_contact(&plain, contact)?;
+        plain.insert("customerContact".to_owned(), contact);
+    }
     if let Some((_, list, fields)) = WALLET_NESTED_FIELDS
         .iter()
         .find(|(name, _, _)| *name == route.name)
@@ -995,24 +1132,28 @@ fn check_body(route: &Route, body: &Value) -> Result<Value> {
     Ok(Value::Object(plain))
 }
 
-/// Sends one route of `WALLET_ROUTES`, signed.
-async fn call(
-    client: &Client,
-    name: &str,
+/// One route of `WALLET_ROUTES` as a checked request.
+fn build(
+    route: &Route,
     params: &[&str],
     filters: &Value,
     body: Option<&Value>,
     key: Option<&str>,
-) -> Result<Response> {
-    let route = find(WALLET_ROUTES, name)?;
+) -> Result<Request> {
     let mut request = Request::new(route.http_method(), fill_path(route, params)?);
-    request.query = query_pairs(route.query, filters)?;
-    if route.has_body() {
+    let rules = wallet_route_rules(route.name);
+    request.query = if rules.is_empty() && route.required_query.is_empty() {
+        query_pairs(route.query, filters)?
+    } else {
+        checked_query(route, rules, filters)?
+    };
+    if route.has_body() && route.method != "DELETE" {
         request.body = Some(check_body(route, body.unwrap_or(&json!({})))?);
     } else if body.is_some_and(|b| !b.is_null()) {
         return Err(Error::Invalid("this wallet route takes no body"));
     }
-    match (route.idempotency_key, key) {
+    let optional = route.idempotency_key_optional;
+    match (route.idempotency_key || (optional && key.is_some()), key) {
         (true, Some(key)) => {
             let key = key.trim();
             if !valid_wallet_key(key) {
@@ -1034,6 +1175,20 @@ async fn call(
         }
         (false, None) => {}
     }
+    Ok(request)
+}
+
+/// Sends one route of `WALLET_ROUTES`, signed.
+async fn call(
+    client: &Client,
+    name: &str,
+    params: &[&str],
+    filters: &Value,
+    body: Option<&Value>,
+    key: Option<&str>,
+) -> Result<Response> {
+    let route = find(WALLET_ROUTES, name)?;
+    let request = build(route, params, filters, body, key)?;
     if route.binary {
         client.send_binary(request, IMAGE_ACCEPT).await
     } else {
@@ -1057,5 +1212,48 @@ async fn data(
 async fn page(client: &Client, name: &str, params: &[&str], filters: &Value) -> Result<CursorPage> {
     Ok(to_page(
         &call(client, name, params, filters, None, None).await?,
+    ))
+}
+
+/// Sends one customer session route: a single attempt (no automatic retry
+/// after a 5xx or a network error), no 401 re-authentication, the end-user IP
+/// as `X-Lunixi-End-User-Ip`; a non-2xx answer is the typed session error.
+pub(crate) async fn call_session(
+    client: &Client,
+    name: &str,
+    filters: &Value,
+    body: Option<&Value>,
+    key: Option<&str>,
+    ip: Option<&str>,
+) -> Result<Value> {
+    let route = find(WALLET_ROUTES, name)?;
+    let request = build(route, &[], filters, body, key)?;
+    let ip = ip.map(end_user_ip).transpose()?;
+    let exchange = client
+        .dispatch_with(
+            request,
+            JSON_ACCEPT,
+            SendOptions {
+                retry: false,
+                reauth: false,
+                end_user_ip: ip.as_deref(),
+                ..SendOptions::default()
+            },
+        )
+        .await?;
+    let response = exchange.response;
+    if (200..300).contains(&response.status) {
+        if let Some(value) = &response.envelope {
+            crate::money::validate_fields(value, true)?;
+        }
+        return Ok(unwrap(&response));
+    }
+    Err(super::customer_tokens::typed_error(
+        response.status,
+        error_code(&response).unwrap_or_else(|| "HTTP_ERROR".to_owned()),
+        response.request_id.clone(),
+        exchange.retry_after,
+        None,
+        false,
     ))
 }

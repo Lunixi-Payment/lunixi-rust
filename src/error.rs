@@ -71,6 +71,55 @@ pub enum Error {
         allowed_operation: Option<String>,
         request_id: Option<String>,
     },
+    /// Wallet customer session (`/api/v1/wallet/customer-sessions` and the
+    /// portal calls made with its tokens). `session_ended`: the session can no
+    /// longer be used; start a new one (through the portal the stored record
+    /// of `customer_key` is already deleted). `status` is 0 and `code` `None`
+    /// when no session is stored for the customer.
+    WalletCustomerSession {
+        kind: WalletCustomerSessionErrorKind,
+        status: u16,
+        code: Option<String>,
+        request_id: Option<String>,
+        session_ended: bool,
+        customer_key: Option<String>,
+    },
+    /// 503 `WALLET_CUSTOMER_SESSION_NOT_ISSUED`: the code was accepted and
+    /// consumed but no session was opened. Do not retry the completion; start
+    /// a new session.
+    WalletCustomerSessionNotIssued {
+        request_id: Option<String>,
+        retry_after: Option<u64>,
+    },
+    /// 503 `WALLET_CUSTOMER_REVOKE_INCOMPLETE`: the revocation was recorded but
+    /// closing the access did not finish. Send the same revoke again (it is
+    /// idempotent).
+    WalletCustomerRevokeIncomplete {
+        request_id: Option<String>,
+        retry_after: Option<u64>,
+    },
+    /// Your wallet customer token store failed (`get`, `set`, `delete` or
+    /// `with_lock`). Return it from a store implementation.
+    TokenStore,
+}
+
+/// The kind of an [`Error::WalletCustomerSession`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WalletCustomerSessionErrorKind {
+    /// The session is not ended but cannot be used right now (409
+    /// `AUTH_REFRESH_IN_PROGRESS`: another process is refreshing it).
+    Session,
+    /// 401 `AUTH_SESSION_BINDING_MISMATCH` / `AUTH_SESSION_BINDING_REQUIRED`:
+    /// signed with another key than the one that opened the session. The
+    /// session is not burned.
+    Binding,
+    /// 401 `AUTH_REFRESH_REUSED`: a rotated refresh token was sent again; the
+    /// gateway revoked the whole session.
+    RefreshReused,
+    /// Expired, revoked, refresh token invalid, re-authentication required,
+    /// or no session stored for the customer.
+    Expired,
 }
 
 impl fmt::Display for Error {
@@ -108,6 +157,27 @@ impl fmt::Display for Error {
             Self::PhysicalPosVoidAfterSettlement { .. } => f.write_str(
                 "lunixi: physical POS payment is already settled; use a REFUND reversal",
             ),
+            Self::WalletCustomerSession {
+                kind,
+                status,
+                session_ended,
+                ..
+            } => write!(
+                f,
+                "lunixi: wallet customer session error ({kind:?}, HTTP {status}){}",
+                if *session_ended {
+                    "; start a new session"
+                } else {
+                    ""
+                }
+            ),
+            Self::WalletCustomerSessionNotIssued { .. } => f.write_str(
+                "lunixi: the wallet customer session was not issued; start a new session",
+            ),
+            Self::WalletCustomerRevokeIncomplete { .. } => f.write_str(
+                "lunixi: the wallet customer session revoke did not finish; send the same revoke again",
+            ),
+            Self::TokenStore => f.write_str("lunixi: wallet customer token store failed"),
         }
     }
 }

@@ -94,6 +94,230 @@ pub mod wallet_corporate_account_status {
     pub const ALL: &[&str] = &[ACTIVE, ARCHIVED];
 }
 
+/// Customer session revoke reasons (`reason` of `customer_sessions().revoke`).
+pub mod wallet_customer_session_revoke_reason {
+    /// The customer's account was deleted on your side.
+    pub const USER_DELETED: &str = "USER_DELETED";
+    /// The wallet was detached from your store (the gateway's default).
+    pub const WALLET_DETACHED: &str = "WALLET_DETACHED";
+    /// The customer's credentials changed.
+    pub const CREDENTIALS_CHANGED: &str = "CREDENTIALS_CHANGED";
+    /// Every reason.
+    pub const ALL: &[&str] = &[USER_DELETED, WALLET_DETACHED, CREDENTIALS_CHANGED];
+}
+
+/// Where the customer session code was sent (information only).
+pub mod wallet_customer_session_delivery_channel {
+    /// E-mail.
+    pub const EMAIL: &str = "EMAIL";
+    /// SMS.
+    pub const SMS: &str = "SMS";
+    /// Every channel.
+    pub const ALL: &[&str] = &[EMAIL, SMS];
+}
+
+/// `otpPurpose` of a customer session start.
+pub mod wallet_customer_session_otp_purpose {
+    /// First activation.
+    pub const MERCHANT_LOGIN: &str = "MERCHANT_LOGIN";
+    /// An active customer signing in again.
+    pub const LOGIN: &str = "LOGIN";
+    /// An active customer verifying the device.
+    pub const DEVICE_VERIFY: &str = "DEVICE_VERIFY";
+    /// Every purpose.
+    pub const ALL: &[&str] = &[MERCHANT_LOGIN, LOGIN, DEVICE_VERIFY];
+}
+
+/// `enrollment` of a create-end-user answer that carried `customerContact`.
+pub mod wallet_customer_enrollment_status {
+    /// A new customer identity was created.
+    pub const CREATED: &str = "CREATED";
+    /// The end user was already enrolled.
+    pub const ALREADY_ENROLLED: &str = "ALREADY_ENROLLED";
+    /// Linked to an existing, verified wallet identity (codes go to its own
+    /// address; starting a session needs the wallet password).
+    pub const LINKED_EXISTING: &str = "LINKED_EXISTING";
+    /// Every status.
+    pub const ALL: &[&str] = &[CREATED, ALREADY_ENROLLED, LINKED_EXISTING];
+}
+
+/// Customer identity statuses.
+pub mod wallet_customer_identity_status {
+    /// Not activated yet.
+    pub const PENDING_ACTIVATION: &str = "PENDING_ACTIVATION";
+    /// Active.
+    pub const ACTIVE: &str = "ACTIVE";
+    /// Every status.
+    pub const ALL: &[&str] = &[PENDING_ACTIVATION, ACTIVE];
+}
+
+/// Wallet attach statuses.
+pub mod wallet_customer_attach_status {
+    /// Attached now.
+    pub const ATTACHED: &str = "ATTACHED";
+    /// Already attached.
+    pub const ALREADY_ATTACHED: &str = "ALREADY_ATTACHED";
+    /// Every status.
+    pub const ALL: &[&str] = &[ATTACHED, ALREADY_ATTACHED];
+}
+
+/// Error codes of the customer session routes and of the portal calls made
+/// with its tokens: only the codes the gateway returns. A missing key
+/// permission is always 403 `auth.permission.forbidden` on these routes.
+pub mod wallet_customer_session_error_code {
+    pub const PERMISSION_FORBIDDEN: &str = "auth.permission.forbidden";
+    pub const RATE_LIMIT_EXCEEDED: &str = "RATE_LIMIT_EXCEEDED";
+    // Wallet side
+    pub const NOT_FOUND: &str = "WALLET_NOT_FOUND";
+    pub const CONTACT_PINNED: &str = "WALLET_CUSTOMER_CONTACT_PINNED";
+    pub const CONTACT_CONFLICT: &str = "WALLET_CUSTOMER_CONTACT_CONFLICT";
+    pub const ENDUSER_ATTACH_MISMATCH: &str = "WALLET_ENDUSER_ATTACH_MISMATCH";
+    pub const ATTACH_UNCONFIRMED: &str = "WALLET_CUSTOMER_ATTACH_UNCONFIRMED";
+    pub const NOT_ENROLLED: &str = "WALLET_CUSTOMER_NOT_ENROLLED";
+    pub const STATE_INVALID: &str = "WALLET_STATE_INVALID";
+    pub const STORE_NAME_UNAVAILABLE: &str = "WALLET_STORE_NAME_UNAVAILABLE";
+    pub const SESSION_NOT_ISSUED: &str = "WALLET_CUSTOMER_SESSION_NOT_ISSUED";
+    pub const REVOKE_INCOMPLETE: &str = "WALLET_CUSTOMER_REVOKE_INCOMPLETE";
+    // Session tokens (refresh and portal)
+    pub const SESSION_BINDING_MISMATCH: &str = "AUTH_SESSION_BINDING_MISMATCH";
+    pub const SESSION_BINDING_REQUIRED: &str = "AUTH_SESSION_BINDING_REQUIRED";
+    pub const REFRESH_REUSED: &str = "AUTH_REFRESH_REUSED";
+    pub const REFRESH_INVALID: &str = "AUTH_REFRESH_INVALID";
+    pub const REFRESH_IN_PROGRESS: &str = "AUTH_REFRESH_IN_PROGRESS";
+    pub const SESSION_EXPIRED: &str = "AUTH_SESSION_EXPIRED";
+    pub const CUSTOMER_SESSION_INVALID: &str = "AUTH_CUSTOMER_SESSION_INVALID";
+    pub const CUSTOMER_REAUTH_REQUIRED: &str = "AUTH_CUSTOMER_REAUTH_REQUIRED";
+    pub const DEVICE_REVERIFY_REQUIRED: &str = "AUTH_DEVICE_REVERIFY_REQUIRED";
+    // Customer authentication
+    pub const MERCHANT_SESSION_INPUT_INVALID: &str = "AUTH_MERCHANT_SESSION_INPUT_INVALID";
+    pub const MERCHANT_SESSION_UNAVAILABLE: &str = "AUTH_MERCHANT_SESSION_UNAVAILABLE";
+    pub const MERCHANT_SESSION_RATE_LIMITED: &str = "AUTH_MERCHANT_SESSION_RATE_LIMITED";
+    pub const MERCHANT_SESSION_PASSWORD_NOT_EXPECTED: &str =
+        "AUTH_MERCHANT_SESSION_PASSWORD_NOT_EXPECTED";
+    pub const MERCHANT_REVOKE_REASON_INVALID: &str = "AUTH_MERCHANT_REVOKE_REASON_INVALID";
+    pub const CUSTOMER_PHONE_INVALID: &str = "AUTH_CUSTOMER_PHONE_INVALID";
+    pub const CUSTOMER_EMAIL_REQUIRED: &str = "AUTH_CUSTOMER_EMAIL_REQUIRED";
+    pub const CUSTOMER_PASSWORD_REQUIRED: &str = "AUTH_CUSTOMER_PASSWORD_REQUIRED";
+    pub const CUSTOMER_PASSWORD_EXPIRED: &str = "AUTH_CUSTOMER_PASSWORD_EXPIRED";
+    pub const CUSTOMER_OTP_DESTINATION_NOT_VERIFIED: &str =
+        "AUTH_CUSTOMER_OTP_DESTINATION_NOT_VERIFIED";
+    pub const INVALID_CREDENTIALS: &str = "AUTH_INVALID_CREDENTIALS";
+    pub const CREDENTIAL_BINDING_MISMATCH: &str = "AUTH_CREDENTIAL_BINDING_MISMATCH";
+    pub const ACCOUNT_NOT_ACTIVE: &str = "AUTH_ACCOUNT_NOT_ACTIVE";
+    pub const ACCOUNT_LOCKED: &str = "AUTH_ACCOUNT_LOCKED";
+    pub const CONTACT_SYNC_PENDING: &str = "AUTH_CONTACT_SYNC_PENDING";
+    pub const OTP_INVALID: &str = "AUTH_OTP_INVALID";
+    pub const OTP_INVALID_INPUT: &str = "AUTH_OTP_INVALID_INPUT";
+    pub const OTP_VERIFY_FAILED: &str = "AUTH_OTP_VERIFY_FAILED";
+    pub const OTP_EXPIRED: &str = "AUTH_OTP_EXPIRED";
+    pub const OTP_NOT_PENDING: &str = "AUTH_OTP_NOT_PENDING";
+    pub const OTP_FRESH_START_REQUIRED: &str = "AUTH_OTP_FRESH_START_REQUIRED";
+    pub const OTP_RESEND_THROTTLED: &str = "AUTH_OTP_RESEND_THROTTLED";
+    pub const OTP_ACCOUNT_LOCKED: &str = "AUTH_OTP_ACCOUNT_LOCKED";
+    pub const OTP_ACCOUNT_UNAVAILABLE: &str = "AUTH_OTP_ACCOUNT_UNAVAILABLE";
+    pub const OTP_DEVICE_UNAVAILABLE: &str = "AUTH_OTP_DEVICE_UNAVAILABLE";
+    pub const OTP_CHANNEL_UNAVAILABLE: &str = "AUTH_OTP_CHANNEL_UNAVAILABLE";
+    pub const SERVICE_UNAVAILABLE: &str = "AUTH_SERVICE_UNAVAILABLE";
+    pub const INTERNAL_ERROR: &str = "AUTH_INTERNAL_ERROR";
+    /// 502, customer-session endpoints only: auth answered with a code the
+    /// gateway does not map.
+    pub const UPSTREAM_ERROR: &str = "AUTH_UPSTREAM_ERROR";
+    // Phone verification (portal `me/phone-verification/*`)
+    pub const CONTACT_CHANGE_IN_PROGRESS: &str = "AUTH_CONTACT_CHANGE_IN_PROGRESS";
+    pub const CUSTOMER_IDENTITY_NOT_FOUND: &str = "AUTH_CUSTOMER_IDENTITY_NOT_FOUND";
+    pub const PHONE_VERIFICATION_BINDING_INVALID: &str =
+        "AUTH_CUSTOMER_PHONE_VERIFICATION_BINDING_INVALID";
+    pub const PHONE_VERIFICATION_REJECTED: &str = "AUTH_CUSTOMER_PHONE_VERIFICATION_REJECTED";
+    pub const PHONE_VERIFICATION_UNAVAILABLE: &str = "AUTH_CUSTOMER_PHONE_VERIFICATION_UNAVAILABLE";
+    /// Every code above.
+    pub const ALL: &[&str] = &[
+        PERMISSION_FORBIDDEN,
+        RATE_LIMIT_EXCEEDED,
+        NOT_FOUND,
+        CONTACT_PINNED,
+        CONTACT_CONFLICT,
+        ENDUSER_ATTACH_MISMATCH,
+        ATTACH_UNCONFIRMED,
+        NOT_ENROLLED,
+        STATE_INVALID,
+        STORE_NAME_UNAVAILABLE,
+        SESSION_NOT_ISSUED,
+        REVOKE_INCOMPLETE,
+        SESSION_BINDING_MISMATCH,
+        SESSION_BINDING_REQUIRED,
+        REFRESH_REUSED,
+        REFRESH_INVALID,
+        REFRESH_IN_PROGRESS,
+        SESSION_EXPIRED,
+        CUSTOMER_SESSION_INVALID,
+        CUSTOMER_REAUTH_REQUIRED,
+        DEVICE_REVERIFY_REQUIRED,
+        MERCHANT_SESSION_INPUT_INVALID,
+        MERCHANT_SESSION_UNAVAILABLE,
+        MERCHANT_SESSION_RATE_LIMITED,
+        MERCHANT_SESSION_PASSWORD_NOT_EXPECTED,
+        MERCHANT_REVOKE_REASON_INVALID,
+        CUSTOMER_PHONE_INVALID,
+        CUSTOMER_EMAIL_REQUIRED,
+        CUSTOMER_PASSWORD_REQUIRED,
+        CUSTOMER_PASSWORD_EXPIRED,
+        CUSTOMER_OTP_DESTINATION_NOT_VERIFIED,
+        INVALID_CREDENTIALS,
+        CREDENTIAL_BINDING_MISMATCH,
+        ACCOUNT_NOT_ACTIVE,
+        ACCOUNT_LOCKED,
+        CONTACT_SYNC_PENDING,
+        OTP_INVALID,
+        OTP_INVALID_INPUT,
+        OTP_VERIFY_FAILED,
+        OTP_EXPIRED,
+        OTP_NOT_PENDING,
+        OTP_FRESH_START_REQUIRED,
+        OTP_RESEND_THROTTLED,
+        OTP_ACCOUNT_LOCKED,
+        OTP_ACCOUNT_UNAVAILABLE,
+        OTP_DEVICE_UNAVAILABLE,
+        OTP_CHANNEL_UNAVAILABLE,
+        SERVICE_UNAVAILABLE,
+        INTERNAL_ERROR,
+        UPSTREAM_ERROR,
+        CONTACT_CHANGE_IN_PROGRESS,
+        CUSTOMER_IDENTITY_NOT_FOUND,
+        PHONE_VERIFICATION_BINDING_INVALID,
+        PHONE_VERIFICATION_REJECTED,
+        PHONE_VERIFICATION_UNAVAILABLE,
+    ];
+}
+
+/// 422 password policy refusals of `complete` (`newPassword`). The code is not
+/// consumed: ask for another password and complete again with the same code.
+pub const WALLET_CUSTOMER_PASSWORD_POLICY_CODES: &[&str] = &[
+    "AUTH_CUSTOMER_PASSWORD_TOO_SHORT",
+    "AUTH_CUSTOMER_PASSWORD_TOO_LONG",
+    "AUTH_CUSTOMER_PASSWORD_SEQUENTIAL",
+    "AUTH_CUSTOMER_PASSWORD_REPEATED",
+    "AUTH_CUSTOMER_PASSWORD_DATE_PATTERN",
+    "AUTH_CUSTOMER_PASSWORD_CONTAINS_PHONE",
+    "AUTH_CUSTOMER_PASSWORD_TOO_COMMON",
+    "AUTH_CUSTOMER_PASSWORD_INVALID",
+    "AUTH_CUSTOMER_PASSWORD_REUSED",
+];
+
+/// The plugin installation id: one per installation, stable (the pattern the
+/// SDK checks, as text).
+pub const WALLET_CLIENT_INSTANCE_ID_PATTERN: &str = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$";
+/// The device name the customer sees (`Mağaza: example.com`), trimmed.
+pub const WALLET_CLIENT_LABEL_PATTERN: &str =
+    r#"^[\p{L}\p{N}][^<>{}"\r\n\u0000-\u001f\u007f]{1,63}$"#;
+/// `locale` of the customer session and phone verification routes.
+pub const WALLET_LOCALE_PATTERN: &str = r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$";
+/// The customer session code: 4–10 digits, as text.
+pub const WALLET_SESSION_CODE_PATTERN: &str = r"^\d{4,10}$";
+/// `customerContact` of create end user: the code address, pinned for good.
+pub const WALLET_CUSTOMER_CONTACT_FIELDS: &[&str] = &["email"];
+/// Longest `customerContact.email` (UTF-16 code units).
+pub const WALLET_CUSTOMER_CONTACT_EMAIL_MAX: usize = 160;
+
 /// Minor units as a decimal string: `"12550"` is 125.50 TRY. Never a number.
 pub const WALLET_AMOUNT_PATTERN: &str = r"^\d{1,18}$";
 /// Most digits of a wallet amount.
@@ -147,6 +371,9 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "displayName",
                 "corporateAccountId",
                 "defaultCurrency",
+                // `{email}`: pins the code address of the customer session
+                // (requires `externalCustomerId` and `accountType: PERSONAL`).
+                "customerContact",
             ],
         ),
     Route::new("listEndUsers", "GET", "/api/v1/wallet/end-users").with_query(&[
@@ -520,6 +747,75 @@ pub const WALLET_ROUTES: &[Route] = &[
         "POST",
         "/api/v1/wallet/bulk-payouts/:batchId/retry-failed",
     ),
+    // Merchant-vouched customer session (permission
+    // `wallet:customer-session:create`). No end-user id, identity id, tenant,
+    // channel or shop name in the body. `password`: required when the customer
+    // is ACTIVE; `newPassword`: required on first activation.
+    Route::new(
+        "startCustomerSession",
+        "POST",
+        "/api/v1/wallet/customer-sessions",
+    )
+    .with_key()
+    .with_body(
+        &[
+            "programId",
+            "externalCustomerId",
+            "clientInstanceId",
+            "clientLabel",
+            "locale",
+        ],
+        &["password"],
+    ),
+    Route::new(
+        "resendCustomerSession",
+        "POST",
+        "/api/v1/wallet/customer-sessions/resend",
+    )
+    .with_optional_key()
+    .with_body(
+        &[
+            "programId",
+            "externalCustomerId",
+            "clientInstanceId",
+            "challengeId",
+        ],
+        &["locale"],
+    ),
+    Route::new(
+        "completeCustomerSession",
+        "POST",
+        "/api/v1/wallet/customer-sessions/complete",
+    )
+    .with_optional_key()
+    .with_body(
+        &[
+            "programId",
+            "externalCustomerId",
+            "clientInstanceId",
+            "challengeId",
+            "code",
+        ],
+        &["newPassword", "locale"],
+    ),
+    Route::new(
+        "refreshCustomerSession",
+        "POST",
+        "/api/v1/wallet/customer-sessions/refresh",
+    )
+    .with_body(&["refreshToken"], &[]),
+    Route::new(
+        "revokeCustomerSession",
+        "DELETE",
+        "/api/v1/wallet/customer-sessions",
+    )
+    .with_query(&[
+        "programId",
+        "externalCustomerId",
+        "clientInstanceId",
+        "reason",
+    ])
+    .with_required_query(&["programId", "externalCustomerId", "clientInstanceId"]),
 ];
 
 /// Fields of the nested rows / items the gateway validates element by
