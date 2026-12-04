@@ -783,6 +783,22 @@ fn value_sets_match_the_catalog_enums() {
             bank_pos_transaction_source::ALL,
         ),
         ("bank-connect", "BankPosDayStatus", bank_pos_day_status::ALL),
+        ("bank-connect", "BankProviderKind", bank_provider_kind::ALL),
+        (
+            "bank-connect",
+            "BankOnboardingMode",
+            bank_onboarding_mode::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankCapabilityStatus",
+            bank_capability_status::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankCapabilityStatusReason",
+            bank_capability_status_reason::ALL,
+        ),
     ];
     for (product, name, values) in enums {
         let Some(group) = group(product, name) else {
@@ -941,6 +957,36 @@ fn value_lists_match_the_catalog() {
             "bank-connect",
             "BankPosTransactionType.ALL".into(),
             bank_pos_transaction_type::ALL,
+        ),
+        (
+            "bank-connect",
+            "BANK_CONNECTION_EVENT_TYPES".into(),
+            BANK_CONNECTION_EVENT_TYPES,
+        ),
+        (
+            "bank-connect",
+            "BankConnectionEvents.ALL".into(),
+            BANK_CONNECTION_EVENT_TYPES,
+        ),
+        (
+            "bank-connect",
+            "BankProviderKind.ALL".into(),
+            bank_provider_kind::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankOnboardingMode.ALL".into(),
+            bank_onboarding_mode::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankCapabilityStatus.ALL".into(),
+            bank_capability_status::ALL,
+        ),
+        (
+            "bank-connect",
+            "BankCapabilityStatusReason.ALL".into(),
+            bank_capability_status_reason::ALL,
         ),
         (
             "bank-connect",

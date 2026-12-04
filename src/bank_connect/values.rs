@@ -1,6 +1,6 @@
 //! Bank accounts, POS accounts, transfers and currency exchange
-//! (`/api/v1/bank-connect`): value sets, filters and the transfer route
-//! table.
+//! (`/api/v1/bank-connect`): value sets, provider and capability status
+//! values, error codes, filters and the transfer route table.
 
 use crate::route_table::Route;
 
@@ -103,7 +103,12 @@ pub mod bank_availability {
 
 /// What a bank or a connection offers (`capabilities`). `OUTGOING_TRANSFER`
 /// and `FX_EXCHANGE` open `bank_connect().transfers()` and `fx()`;
-/// `POS_ACQUIRING` opens `bank_connect().pos_accounts()`.
+/// `POS_ACQUIRING` opens `bank_connect().pos_accounts()`. A bank's
+/// `capabilities` are those of its recommended provider; a connection's
+/// `capabilities` list only the `ENABLED` ones (see `capabilityStatus` and
+/// [`bank_capability_status`](crate::bank_capability_status)). Every
+/// capability except `ACCOUNT_LIST` can be turned off in the Lunixi
+/// dashboard.
 pub mod bank_capability {
     pub const ACCOUNT_LIST: &str = "ACCOUNT_LIST";
     pub const BALANCE: &str = "BALANCE";
@@ -111,7 +116,7 @@ pub mod bank_capability {
     pub const OUTGOING_TRANSFER: &str = "OUTGOING_TRANSFER";
     pub const FX_EXCHANGE: &str = "FX_EXCHANGE";
     /// The bank's merchant (POS) records are read
-    /// (`bank_connect().pos_accounts()`). Cannot be turned off.
+    /// (`bank_connect().pos_accounts()`).
     pub const POS_ACQUIRING: &str = "POS_ACQUIRING";
     /// Every capability.
     pub const ALL: &[&str] = &[
@@ -121,6 +126,113 @@ pub mod bank_capability {
         OUTGOING_TRANSFER,
         FX_EXCHANGE,
         POS_ACQUIRING,
+    ];
+}
+
+/// Kind of a provider in a bank's `providers` (`list_banks`). Absent when
+/// unknown; keep an unlisted value as it is.
+pub mod bank_provider_kind {
+    /// The bank's own channel.
+    pub const BANK_DIRECT: &str = "BANK_DIRECT";
+    /// A channel that serves several banks.
+    pub const AGGREGATOR: &str = "AGGREGATOR";
+    /// Test environment.
+    pub const SIMULATOR: &str = "SIMULATOR";
+    /// Every kind.
+    pub const ALL: &[&str] = &[BANK_DIRECT, AGGREGATOR, SIMULATOR];
+}
+
+/// How a provider is set up (`providers[].onboardingMode`). Absent when
+/// unknown; keep an unlisted value as it is.
+pub mod bank_onboarding_mode {
+    /// The bank's own application process.
+    pub const MANUAL: &str = "MANUAL";
+    /// Set up through the provider's API.
+    pub const API: &str = "API";
+    /// Every mode.
+    pub const ALL: &[&str] = &[MANUAL, API];
+}
+
+/// Status of one capability of a connection (`capabilityStatus[].status` of
+/// `list_connections` and `get_connection`). Keep an unlisted value as it
+/// is.
+pub mod bank_capability_status {
+    /// In use (listed in `capabilities`).
+    pub const ENABLED: &str = "ENABLED";
+    /// Turned off in the Lunixi dashboard.
+    pub const DISABLED: &str = "DISABLED";
+    /// The connection's credentials or signing certificate do not cover it
+    /// yet.
+    pub const SETUP_REQUIRED: &str = "SETUP_REQUIRED";
+    /// The bank refused this service.
+    pub const BANK_DENIED: &str = "BANK_DENIED";
+    /// The connection's provider does not offer it.
+    pub const UNAVAILABLE: &str = "UNAVAILABLE";
+    /// Every status.
+    pub const ALL: &[&str] = &[ENABLED, DISABLED, SETUP_REQUIRED, BANK_DENIED, UNAVAILABLE];
+}
+
+/// Why a capability is not `ENABLED` (`capabilityStatus[].reason`; absent
+/// on `ENABLED`). Keep an unlisted value as it is.
+pub mod bank_capability_status_reason {
+    /// `DISABLED`: you turned it off.
+    pub const MERCHANT_DISABLED: &str = "merchant_disabled";
+    /// `SETUP_REQUIRED`: credential fields are missing.
+    pub const CREDENTIAL_FIELDS: &str = "credential_fields";
+    /// `SETUP_REQUIRED`: the signing certificate is not active.
+    pub const SIGNING_CERTIFICATE: &str = "signing_certificate";
+    /// `BANK_DENIED`: the bank refused the service.
+    pub const PROVIDER_DENIED: &str = "provider_denied";
+    /// `UNAVAILABLE`: the provider does not offer it.
+    pub const NOT_SUPPORTED_BY_PROVIDER: &str = "not_supported_by_provider";
+    /// Every reason.
+    pub const ALL: &[&str] = &[
+        MERCHANT_DISABLED,
+        CREDENTIAL_FIELDS,
+        SIGNING_CERTIFICATE,
+        PROVIDER_DENIED,
+        NOT_SUPPORTED_BY_PROVIDER,
+    ];
+}
+
+/// Codes of a connection's `statusReasonCode` (an open set of short codes).
+pub mod bank_connection_status_reason {
+    /// The connection was `DISCONNECTED` because its provider was changed;
+    /// the new connection is announced by
+    /// [`bank_connection_events::PROVIDER_CHANGED`](crate::bank_connection_events::PROVIDER_CHANGED).
+    pub const PROVIDER_MIGRATED: &str = "provider_migrated";
+}
+
+/// How an account of the previous connection was matched to the new one
+/// (`accountLinks[].matchedBy` of `bank_connection.provider_changed`).
+pub mod bank_account_link_matched_by {
+    /// Same IBAN.
+    pub const IBAN: &str = "IBAN";
+    /// Same account number.
+    pub const ACCOUNT_NUMBER: &str = "ACCOUNT_NUMBER";
+    /// Every value.
+    pub const ALL: &[&str] = &[IBAN, ACCOUNT_NUMBER];
+}
+
+/// Error codes of the bank-connect endpoints (`Error::Api` `code`).
+pub mod bank_connect_error_code {
+    /// 409: the capability is turned off on this connection (transfer and
+    /// exchange endpoints); `details.capability` names it. It is turned on
+    /// in the Lunixi dashboard.
+    pub const CAPABILITY_DISABLED: &str = "bank_connect.capability.disabled";
+    /// 409: the capability is in use by a bank transfer collection on the
+    /// connection's accounts (`details.accountIds`).
+    pub const CAPABILITY_IN_USE_BY_COLLECTION: &str =
+        "bank_connect.capability.in_use_by_collection";
+    /// 409: the connection's provider is no longer available for this bank;
+    /// change the provider in the Lunixi dashboard.
+    pub const CONNECTION_PROVIDER_NOT_AVAILABLE: &str =
+        "bank_connect.connection.provider_not_available";
+    /// Every code.
+    pub const ALL: &[&str] = &[
+        CAPABILITY_DISABLED,
+        CAPABILITY_IN_USE_BY_COLLECTION,
+        CONNECTION_PROVIDER_NOT_AVAILABLE,
     ];
 }
 
@@ -352,6 +464,23 @@ pub mod bank_pos_events {
 pub const BANK_POS_EVENT_PATTERN: &str = "bank_pos.*";
 /// Every POS account event type.
 pub const BANK_POS_EVENT_TYPES: &[&str] = &[bank_pos_events::DAY_CLOSED];
+
+/// Bank connection webhook event types (product `BANK_CONNECT`, same signed
+/// envelope as every Lunixi webhook).
+pub mod bank_connection_events {
+    /// The provider of one of your bank connections was changed (in the
+    /// Lunixi dashboard). The previous connection becomes `DISCONNECTED`
+    /// (`statusReasonCode` `provider_migrated`) and a new connection takes
+    /// its place; `accountLinks` pairs each previous account with its new
+    /// account. Sent once per change; the event id is the same on every
+    /// redelivery. Read the data with
+    /// [`BankConnectionProviderChanged`](crate::BankConnectionProviderChanged).
+    pub const PROVIDER_CHANGED: &str = "bank_connection.provider_changed";
+}
+/// Subscription pattern of every bank connection event.
+pub const BANK_CONNECTION_EVENT_PATTERN: &str = "bank_connection.*";
+/// Every bank connection event type.
+pub const BANK_CONNECTION_EVENT_TYPES: &[&str] = &[bank_connection_events::PROVIDER_CHANGED];
 
 /// Query fields each POS account list accepts.
 pub const BANK_POS_FILTERS: &[(&str, &[&str])] = &[

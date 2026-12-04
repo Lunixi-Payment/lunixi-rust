@@ -6,9 +6,13 @@
 mod common;
 use common::{Incoming, Reply, recording_gateway, verified_event};
 use lunixi::{
-    BankAccountTransactionReceived, BankPosDayClosed, BankTransferWebhookData, Error,
-    bank_connect_events, bank_pos_day_status, bank_pos_events, bank_transfer_arrival,
-    bank_transfer_events, bank_transfer_preview_note, payment_bank_transfer_events,
+    BANK_CONNECTION_EVENT_PATTERN, BANK_CONNECTION_EVENT_TYPES, BankAccountTransactionReceived,
+    BankConnectionProviderChanged, BankPosDayClosed, BankTransferWebhookData, Error,
+    bank_account_link_matched_by, bank_capability_status, bank_capability_status_reason,
+    bank_connect_error_code, bank_connect_events, bank_connection_events,
+    bank_connection_status_reason, bank_onboarding_mode, bank_pos_day_status, bank_pos_events,
+    bank_provider_kind, bank_transfer_arrival, bank_transfer_events, bank_transfer_preview_note,
+    payment_bank_transfer_events,
 };
 use serde_json::{Value, json};
 
@@ -645,4 +649,132 @@ fn pos_day_closed_webhook() {
         BankPosDayClosed::from_event(&transfer),
         Err(Error::Invalid(_))
     ));
+}
+
+#[test]
+fn connection_provider_changed_webhook() {
+    let event = verified_event(&json!({
+        "id": "evt_conn_1",
+        "type": bank_connection_events::PROVIDER_CHANGED,
+        "data": {
+            "previousConnectionId": "c1", "connectionId": "c2", "bankEftCode": "0134",
+            "bankName": "Bank", "previousProviderCode": "PROVIDER_A",
+            "providerCode": "PROVIDER_B", "providerDisplayName": "Provider B",
+            "status": "ACTIVE",
+            "accountLinks": [
+                {"fromAccountId": "a1", "toAccountId": "a2", "matchedBy": "IBAN"},
+                {"fromAccountId": "a3", "toAccountId": "a4", "matchedBy": "FUTURE_RULE"},
+            ],
+            "changedAt": "2026-12-04T10:00:00.000Z",
+        },
+    }));
+    let data = BankConnectionProviderChanged::from_event(&event).unwrap();
+    assert_eq!(data.event_id, "evt_conn_1");
+    assert_eq!(data.previous_connection_id, "c1");
+    assert_eq!(data.connection_id, "c2");
+    assert_eq!(data.previous_provider_code.as_deref(), Some("PROVIDER_A"));
+    assert_eq!(data.provider_code, "PROVIDER_B");
+    assert_eq!(data.status.as_deref(), Some("ACTIVE"));
+    assert_eq!(data.changed_at.as_deref(), Some("2026-12-04T10:00:00.000Z"));
+    assert_eq!(data.account_links.len(), 2);
+    assert_eq!(data.account_links[0].from_account_id, "a1");
+    assert_eq!(data.account_links[0].to_account_id, "a2");
+    assert_eq!(
+        data.account_links[0].matched_by.as_deref(),
+        Some(bank_account_link_matched_by::IBAN)
+    );
+    assert_eq!(
+        data.account_links[1].matched_by.as_deref(),
+        Some("FUTURE_RULE")
+    );
+    assert!(BankTransferWebhookData::from_event(&event).is_err());
+    assert!(BankPosDayClosed::from_event(&event).is_err());
+
+    let nulls = verified_event(&json!({
+        "id": "evt_conn_2",
+        "type": bank_connection_events::PROVIDER_CHANGED,
+        "data": {
+            "previousConnectionId": "c1", "connectionId": "c2", "bankName": null,
+            "providerCode": "PROVIDER_B", "providerDisplayName": null, "accountLinks": null,
+        },
+    }));
+    let data = BankConnectionProviderChanged::from_event(&nulls).unwrap();
+    assert_eq!(data.bank_name, None);
+    assert_eq!(data.provider_display_name, None);
+    assert!(data.account_links.is_empty());
+
+    for broken in [
+        json!({"previousConnectionId": "c1", "providerCode": "PROVIDER_B"}),
+        json!({"previousConnectionId": "c1", "connectionId": "c2", "providerCode": "PROVIDER_B", "accountLinks": {"fromAccountId": "a1"}}),
+        json!({"previousConnectionId": "c1", "connectionId": "c2", "providerCode": "PROVIDER_B", "accountLinks": [{"fromAccountId": "a1"}]}),
+    ] {
+        let event = verified_event(&json!({
+            "id": "evt_conn_3",
+            "type": bank_connection_events::PROVIDER_CHANGED,
+            "data": broken,
+        }));
+        assert!(matches!(
+            BankConnectionProviderChanged::from_event(&event),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let pos = verified_event(&json!({
+        "id": "evt_pos_3",
+        "type": bank_pos_events::DAY_CLOSED,
+        "data": {"acquiringAccountId": "pa-1"},
+    }));
+    assert!(matches!(
+        BankConnectionProviderChanged::from_event(&pos),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn provider_and_capability_values() {
+    assert_eq!(
+        BANK_CONNECTION_EVENT_TYPES,
+        ["bank_connection.provider_changed"]
+    );
+    assert_eq!(BANK_CONNECTION_EVENT_PATTERN, "bank_connection.*");
+    assert_eq!(
+        bank_provider_kind::ALL,
+        ["BANK_DIRECT", "AGGREGATOR", "SIMULATOR"]
+    );
+    assert_eq!(bank_onboarding_mode::ALL, ["MANUAL", "API"]);
+    assert_eq!(
+        bank_capability_status::ALL,
+        [
+            "ENABLED",
+            "DISABLED",
+            "SETUP_REQUIRED",
+            "BANK_DENIED",
+            "UNAVAILABLE"
+        ]
+    );
+    assert_eq!(
+        bank_capability_status_reason::ALL,
+        [
+            "merchant_disabled",
+            "credential_fields",
+            "signing_certificate",
+            "provider_denied",
+            "not_supported_by_provider"
+        ]
+    );
+    assert_eq!(
+        bank_account_link_matched_by::ALL,
+        ["IBAN", "ACCOUNT_NUMBER"]
+    );
+    assert_eq!(
+        bank_connection_status_reason::PROVIDER_MIGRATED,
+        "provider_migrated"
+    );
+    assert_eq!(
+        bank_connect_error_code::ALL,
+        [
+            "bank_connect.capability.disabled",
+            "bank_connect.capability.in_use_by_collection",
+            "bank_connect.connection.provider_not_available"
+        ]
+    );
 }

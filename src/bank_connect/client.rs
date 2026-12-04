@@ -35,6 +35,15 @@ const CURSOR_MAX_LENGTH: usize = 2048;
 /// decides the environment (a TEST key reads only test accounts). Connecting
 /// a bank happens in the Lunixi dashboard only.
 ///
+/// A bank lists its providers (`providers[]`: `providerCode`,
+/// `displayName`, `kind`, `capabilities`, `onboardingMode`, `recommended`;
+/// the recommended one first) and a connection names its provider
+/// (`providerCode`, `providerDisplayName`) and the status of each capability
+/// (`capabilityStatus[]`: `capability`, `status`, `reason`, `since`; see
+/// [`bank_capability_status`](crate::bank_capability_status)). Choosing or
+/// changing the provider and turning capabilities on or off happen in the
+/// Lunixi dashboard only.
+///
 /// Filters are JSON objects (`Value::Null` for none) checked against
 /// [`BANK_CONNECT_FILTERS`](crate::BANK_CONNECT_FILTERS) before sending: an
 /// unknown filter, a value outside its set, a `limit` outside 1–100, more
@@ -53,7 +62,8 @@ impl Client {
 }
 
 /// Outgoing bank transfers (`bank_connect().transfers()`), on a connection
-/// whose `capabilities` include `OUTGOING_TRANSFER`. Every route needs
+/// whose `capabilities` include `OUTGOING_TRANSFER` (409
+/// `bank_connect.capability.disabled` when it is turned off). Every route needs
 /// `bank-connect:transfer` and a key with an IP allowlist. With an API key
 /// there is no e-mail code: `create` answers `SUBMITTED` and the transfer is
 /// queued for the bank; follow it with `get` or the `bank_transfer.*`
@@ -101,7 +111,8 @@ pub struct BankConnectPosAccounts<'a> {
 
 /// Currency exchange between two of your accounts on one connection
 /// (`bank_connect().fx()`), on a connection whose `capabilities` include
-/// `FX_EXCHANGE`: `list_rates` → `create_quote` → `create_order` before
+/// `FX_EXCHANGE` (409 `bank_connect.capability.disabled` when it is turned
+/// off): `list_rates` → `create_quote` → `create_order` before
 /// `quote.expiresAt`. There is no webhook for exchange orders.
 pub struct BankConnectFx<'a> {
     client: &'a Client,

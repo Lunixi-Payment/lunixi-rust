@@ -11,7 +11,8 @@
 //!   (`bank_connect().transfer_recipients()`) and [`BankConnectFx`]
 //!   (`bank_connect().fx()`) — checked against [`BANK_TRANSFER_ROUTES`].
 //! * [`BankAccountTransactionReceived`], [`BankTransferWebhookData`],
-//!   [`BankPosDayClosed`] — verified webhook data.
+//!   [`BankPosDayClosed`], [`BankConnectionProviderChanged`] — verified
+//!   webhook data.
 
 mod client;
 mod values;
@@ -22,4 +23,7 @@ pub use client::{
     BankConnectTransfers,
 };
 pub use values::*;
-pub use webhook::{BankAccountTransactionReceived, BankPosDayClosed, BankTransferWebhookData};
+pub use webhook::{
+    BankAccountTransactionReceived, BankConnectionAccountLink, BankConnectionProviderChanged,
+    BankPosDayClosed, BankTransferWebhookData,
+};
