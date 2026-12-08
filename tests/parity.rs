@@ -114,6 +114,13 @@ operations! { client, a;
     "fraud.decisions.get" => fraud.decision("t");
     "fraud.decisions.latestForPayment" => fraud.latest_for_payment("p");
     "fraud.ukClaims.open" => fraud / uk_claims.open(a.body.clone(), "a");
+    "fraud.namedLists.list" => fraud / named_lists.list(false);
+    "fraud.namedLists.create" => fraud / named_lists.create(a.body.clone(), "a");
+    "fraud.namedLists.update" => fraud / named_lists.update("l", a.body.clone(), "a");
+    "fraud.namedLists.archive" => fraud / named_lists.archive("l", "a");
+    "fraud.namedLists.listItems" => fraud / named_lists.list_items("l", &Default::default());
+    "fraud.namedLists.addItems" => fraud / named_lists.add_items("l", vec![], "a", false);
+    "fraud.namedLists.removeItems" => fraud / named_lists.remove_items("l", &[], &[], "a");
     "paymentLinks.create" => payment_links.create(&a.link, "k");
     "paymentLinks.list" => payment_links.list(vec![]);
     "paymentLinks.get" => payment_links.get("l");
@@ -445,6 +452,11 @@ operations! { client, a;
     "identity.timeline" => identity.timeline("x");
     "identity.topSources" => identity.top_sources(&a.body);
     "identity.listSessions" => identity.list_sessions(&a.body);
+    "identity.agents.verify" => identity / agents.verify(&a.body);
+    "identity.agentMandates.create" => identity / agent_mandates.create(&a.body);
+    "identity.agentMandates.get" => identity / agent_mandates.get("m");
+    "identity.agentMandates.list" => identity / agent_mandates.list(&a.body);
+    "identity.agentMandates.revoke" => identity / agent_mandates.revoke("m", None);
     "marketplace.createCheckoutIntent" => marketplace.create_checkout_intent(&a.body, &a.body, None, "k");
     "marketplace.chargeMarketplaceCard" => marketplace.charge_marketplace_card(&a.body, false, "k");
     "marketplace.chargeMarketplaceCard2d" => marketplace.charge_marketplace_card2d(&a.body, &a.body, None, "k");
@@ -798,6 +810,11 @@ fn value_sets_match_the_catalog_enums() {
             "bank-connect",
             "BankCapabilityStatusReason",
             bank_capability_status_reason::ALL,
+        ),
+        (
+            "identity",
+            "IdentityAgentErrorCode",
+            identity_agent_error_code::ALL,
         ),
     ];
     for (product, name, values) in enums {
@@ -1218,6 +1235,51 @@ fn value_lists_match_the_catalog() {
             "identity",
             "IDENTITY_ANALYZE_FIELDS",
             IDENTITY_ANALYZE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_VERIFY_FIELDS",
+            IDENTITY_AGENT_VERIFY_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_CREATE_FIELDS",
+            IDENTITY_AGENT_MANDATE_CREATE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SURFACES",
+            IDENTITY_AGENT_SURFACES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_PRODUCT_CONTEXTS",
+            IDENTITY_AGENT_PRODUCT_CONTEXTS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CLASSIFICATIONS",
+            IDENTITY_AGENT_CLASSIFICATIONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_EVIDENCE_STATUSES",
+            IDENTITY_AGENT_MANDATE_EVIDENCE_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_STATUSES",
+            IDENTITY_AGENT_MANDATE_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_REASON_CODES",
+            IDENTITY_AGENT_MANDATE_REASON_CODES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS",
+            IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS,
         ),
         (
             "marketplace",

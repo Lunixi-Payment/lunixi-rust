@@ -20,6 +20,7 @@ mod kyc;
 mod marketplace;
 mod marketplace_intent;
 mod method_payment;
+mod named_list;
 mod order_details;
 mod payment_link;
 pub mod payment_method;
@@ -68,10 +69,16 @@ pub use canonical::{canonical_json, canonical_request, digest, parse_json_strict
 pub use cards::{InstallmentOptionsRequest, StoreCardRequest};
 pub use client::{Client, Config, Method, Request, Response};
 pub use error::{Error, Result, WalletCustomerSessionErrorKind};
-pub use fraud::{FRAUD_EVENT_BATCH_LIMIT, FRAUD_EVENT_TYPES, Fraud, FraudUkClaims, fraud_events};
+pub use fraud::{
+    FRAUD_EVENT_BATCH_LIMIT, FRAUD_EVENT_TYPES, Fraud, FraudNamedLists, FraudUkClaims, fraud_events,
+};
 pub use identity::{
-    IDENTITY_ANALYZE_FIELDS, IDENTITY_ROUTES, Identity, identity_link_reasons,
-    is_identity_device_shared,
+    IDENTITY_AGENT_CLASSIFICATIONS, IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS,
+    IDENTITY_AGENT_MANDATE_CREATE_FIELDS, IDENTITY_AGENT_MANDATE_EVIDENCE_STATUSES,
+    IDENTITY_AGENT_MANDATE_REASON_CODES, IDENTITY_AGENT_MANDATE_STATUSES,
+    IDENTITY_AGENT_PRODUCT_CONTEXTS, IDENTITY_AGENT_SURFACES, IDENTITY_AGENT_VERIFY_FIELDS,
+    IDENTITY_ANALYZE_FIELDS, IDENTITY_ROUTES, Identity, IdentityAgentMandates, IdentityAgents,
+    identity_agent_error_code, identity_link_reasons, is_identity_device_shared,
 };
 #[cfg(feature = "sqlite")]
 pub use inbox::SqliteInbox;
@@ -100,6 +107,14 @@ pub use marketplace::{
     marketplace_dealer_type, marketplace_multi_seller_policy, marketplace_onboarding_url,
 };
 pub use marketplace_intent::{MarketplaceIntentRequest, MarketplaceSeller};
+pub use named_list::{
+    NAMED_LIST_CREATE_FIELDS, NAMED_LIST_ITEM_FIELDS, NAMED_LIST_ITEM_REASONS,
+    NAMED_LIST_ITEM_VERDICTS, NAMED_LIST_MAX_DESCRIPTION, NAMED_LIST_MAX_ITEMS,
+    NAMED_LIST_MAX_ITEMS_PER_CALL, NAMED_LIST_MAX_LABEL, NAMED_LIST_MAX_LISTS, NAMED_LIST_MAX_NOTE,
+    NAMED_LIST_MAX_PAGE_SIZE, NAMED_LIST_MAX_VALUE, NAMED_LIST_PERSONAL_DATA_KINDS,
+    NAMED_LIST_REFERENCE_PREFIX, NAMED_LIST_REMOVE_FIELDS, NAMED_LIST_SCOPES, NAMED_LIST_STATUSES,
+    NAMED_LIST_UPDATE_FIELDS, NAMED_LIST_VALUE_KINDS, NamedListItemsQuery,
+};
 pub use order_details::{
     ADDRESS_REQUIRED_FIELDS, BASKET_ITEM_REQUIRED_FIELDS, BUYER_REQUIRED_FIELDS,
     CHECKOUT_INTENT_BUYER_OPTIONAL_FIELDS, ORDER_DETAILS_REQUIRED_FIELDS, OrderDetailsScope,

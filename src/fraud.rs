@@ -90,6 +90,128 @@ impl FraudUkClaims<'_> {
             .await
     }
 }
+/// Named lists, referenced in rule values as `@list:<slug>`.
+///
+/// Needs the `fraud:manage_lists` permission. Writes take `actor_id`, sent as
+/// `X-Actor-Id` (the person in your organization making the change, 1–64
+/// characters of letters, digits and `. _ @ + -`) and written to the audit
+/// log. Changes reach decisions within seconds; flows do not need to be
+/// republished. Ready-made lists (`scope: "platform"`, `readOnly: true`) can
+/// be read but not changed.
+pub struct FraudNamedLists<'a> {
+    client: &'a Client,
+}
+impl FraudNamedLists<'_> {
+    async fn write(
+        &self,
+        method: Method,
+        path: String,
+        body: Option<Value>,
+        actor_id: &str,
+    ) -> Result<Response> {
+        let actor = crate::named_list::actor_id(actor_id)?;
+        let mut request = Request::new(method, path);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        self.client
+            .send_as(request, crate::client::JSON_ACCEPT, Some(actor))
+            .await
+    }
+    /// Your lists and the platform's ready-made lists
+    /// (`GET /api/v1/fraud/named-lists`); `data.lists` holds them.
+    pub async fn list(&self, include_archived: bool) -> Result<Response> {
+        let mut request = Request::new(Method::GET, crate::named_list::PATH);
+        if include_archived {
+            request.query = vec![("includeArchived".into(), "true".into())];
+        }
+        self.client.send(request).await
+    }
+    /// Creates a list (`slug`, `label`, `valueKind`, optional `description`).
+    /// The slug and value kind cannot be changed later.
+    pub async fn create(&self, list: Value, actor_id: &str) -> Result<Response> {
+        crate::named_list::validate_create(&list)?;
+        self.write(
+            Method::POST,
+            crate::named_list::PATH.to_string(),
+            Some(list),
+            actor_id,
+        )
+        .await
+    }
+    /// Changes the `label` and/or `description`.
+    pub async fn update(&self, list_id: &str, changes: Value, actor_id: &str) -> Result<Response> {
+        let path = crate::named_list::list_path(list_id)?;
+        crate::named_list::validate_update(&changes)?;
+        self.write(Method::PATCH, path, Some(changes), actor_id)
+            .await
+    }
+    /// Archives a list. A list used by a flow or rule group that is not
+    /// archived is refused with 409 `fraud.named_list.in_use`
+    /// (`details.usage`).
+    pub async fn archive(&self, list_id: &str, actor_id: &str) -> Result<Response> {
+        let path = crate::named_list::list_path(list_id)?;
+        self.write(Method::DELETE, path, None, actor_id).await
+    }
+    /// One page of a list's values: `list`, `items`, `total`, `limit`,
+    /// `offset`. Personal data kinds are returned masked.
+    pub async fn list_items(
+        &self,
+        list_id: &str,
+        query: &crate::NamedListItemsQuery,
+    ) -> Result<Response> {
+        let mut request = Request::new(
+            Method::GET,
+            format!("{}/items", crate::named_list::list_path(list_id)?),
+        );
+        request.query = crate::named_list::items_query(query)?;
+        self.client.send(request).await
+    }
+    /// Adds up to 5,000 values (`value`, optional `note`, `expiresAt`).
+    /// Values already on the list are reported, not rewritten. Every row comes
+    /// back with a `verdict` (`new`, `already_listed`, `duplicate_in_request`,
+    /// `invalid`) and, when invalid, a `reason`. With `dry_run` nothing is
+    /// written.
+    pub async fn add_items(
+        &self,
+        list_id: &str,
+        items: Vec<Value>,
+        actor_id: &str,
+        dry_run: bool,
+    ) -> Result<Response> {
+        let path = format!("{}/items", crate::named_list::list_path(list_id)?);
+        crate::named_list::validate_items(&items)?;
+        let mut body = serde_json::Map::new();
+        body.insert("items".into(), Value::Array(items));
+        if dry_run {
+            body.insert("dryRun".into(), Value::Bool(true));
+        }
+        self.write(Method::POST, path, Some(Value::Object(body)), actor_id)
+            .await
+    }
+    /// Removes values by value and/or by item id (up to 5,000 together).
+    /// Returns `removed`, `notFound`, `invalid`, `listVersion`, `itemCount`.
+    pub async fn remove_items(
+        &self,
+        list_id: &str,
+        values: &[&str],
+        item_ids: &[&str],
+        actor_id: &str,
+    ) -> Result<Response> {
+        let path = format!("{}/items/remove", crate::named_list::list_path(list_id)?);
+        let body = crate::named_list::remove_body(values, item_ids)?;
+        self.write(Method::POST, path, Some(body), actor_id).await
+    }
+}
+impl<'a> Fraud<'a> {
+    /// Named lists (`@list:<slug>` in rule values). The handle borrows the
+    /// client, not this facade, so it can be kept in a variable.
+    pub fn named_lists(&self) -> FraudNamedLists<'a> {
+        FraudNamedLists {
+            client: self.client,
+        }
+    }
+}
 impl Fraud<'_> {
     /// UK APP reimbursement claims.
     pub fn uk_claims(&self) -> FraudUkClaims<'_> {

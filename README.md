@@ -128,7 +128,7 @@ Money uses canonical minor-unit strings: `10050` = 100.50 TRY. Positive values u
 | `insurance()` | products, reference values, quotes, orders, premium payment and refund, policy files, reconciliation, leads |
 | `subscriptions()` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`; `plans()`, `customers()`, `cards()`, `invoices()`, `portal()`, `products()`, `features()`, `addons()`, `usage()` |
 | `kyc()` | `create_session`, `get_session`, `list_sessions`, `set_jurisdiction`, `set_primary_document`, `upload_document`, `timeline`, `submit`, `manual_review`, `evidence_request`, `merchant_policy`, `update_merchant_policy`, `rotate_webhook_secret`, `webhook_outbox`, `retry_webhook_event`, `erasure_requests` |
-| `identity()` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions` |
+| `identity()` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`; `agents().verify`; `agent_mandates()`: `create`, `get`, `list`, `revoke` |
 | `marketplace()` | split charges (`create_checkout_intent`, `charge_marketplace_card`, `charge_marketplace_card2d`, `charge_marketplace_card3d`), sub-dealers, commissions, payouts, audit log |
 | `send(Request)` | Signed access to other documented `/api/v1/` merchant endpoints |
 | `WebhookVerifier` | Strict v2 HMAC, freshness, ID/type binding and rotation |
@@ -374,6 +374,27 @@ let subscription = client.subscriptions().create(&json!({
 **KYC** (`client.kyc()`). `create_session` / `evidence_request` send `person` / `company` as `customer` with `customerType`, `metadata` as the `evidenceContextJson` text, check `sessionType` and `ttlMinutes` (1–1440), and put the optional key in the header and the body. `list_sessions` takes only `limit` and `cursor` (`pageSize` / `pageToken` are read as the same). The `kyc.*` webhook is the authority for the result; `kyc_assurance_meets(achieved, required)` and `is_kyc_session_terminal(status)` read it.
 
 **Identity** (`client.identity()`). Device and account-linking signals, not verdicts: `is_identity_device_shared(&links, 2)` and `identity_link_reasons(&links)` read an `account_links` answer.
+
+**Agent verification** (`client.identity().agents()`, API key only). When an AI agent calls your API or MCP tool without a browser, forward the HTTP message signature exactly as it reached your server and get evidence back, not a decision; your own rule decides and no payment is started:
+
+```rust
+let evidence = client.identity().agents().verify(&json!({
+    "agentProof": {"httpSignature": {
+        "signature": signature_header, "signatureInput": signature_input_header,
+        "signatureAgent": signature_agent_header,
+        "method": "POST", "authority": "shop.example.com", "path": "/mcp",
+    }},
+    "surface": "mcp",
+    "idempotencyKey": "order-7f3a-0001",
+    "mandateId": mandate_id, "amount": "12500", "currency": "TRY",
+    "subjectRef": "customer-42", "consume": true,
+})).await?;
+// evidence["agent"]["classification"]: "verified_agent", "verification_failed", "none", ...
+```
+
+An agent that cannot be verified is an answer (`verification_failed` or `none`), not an error. Only HTTP message signatures are accepted: `agentProof.botTrust` is refused before sending; a missing `agentProof` is sent as `{}`. The idempotency key goes in the body (8–128 of `A-Z a-z 0-9 . _ : -`), not in a header: the same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`. `mandateId` needs `amount`; `amount` and `currency` go together; amounts are canonical minor-unit text. `proof.token` is present only when `proof.verifiable` is true.
+
+**Agent mandates** (`client.identity().agent_mandates()`) record what a user allowed an agent to do: `create(&json!({"subject": {"type": "account", "id": ...}, "agent": {"issuerId": ...}, "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"}, "validUntil": "2027-01-08T00:00:00Z"}))`, `get(mandate_id)`, `list(&json!({"limit": 20, "status": "active"}))` (a `CursorPage`, newest first; send `next_cursor` back as `cursor`) and `revoke(mandate_id, Some("user_request"))`. `perTransactionMax` cannot exceed `totalMax`. A mandate that is not found (or another merchant's) is `Error::Api` with status 404 and code `identity.agent_mandate.not_found`, although the gateway answers it with HTTP 200. Requests are checked before sending; errors name the field, never its value. Values: `IDENTITY_AGENT_*` lists and `identity_agent_error_code`.
 
 **Marketplace** (`client.marketplace()`). Split charges take the seller legs as a JSON array of `{subDealerId, amountMinor, scenario?}` (`scenario` a JSON object; `serde_json::to_value(&sellers)` of `MarketplaceSeller` values gives the same legs) and `multi_seller_policy` (`ALL_OR_NOTHING` by default); the legs must add up to `amount`, or nothing is sent. They require a persisted `Idempotency-Key` of 16–128 characters, like every payment mutation here. `charge_marketplace_card2d` / `3d` also require the fields of `MARKETPLACE_CHARGE_REQUIRED_FIELDS`, at least one basket item and complete order details; `price` / `paidPrice` and a non-boolean `preauth` are refused. Card data is sent as given and never put in an error. `create_checkout_intent` turns an answer without a token or form into `Error::Api`. `marketplace_onboarding_url(&link, None)` gives the dealer onboarding URL.
 
