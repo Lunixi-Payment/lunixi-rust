@@ -121,6 +121,19 @@ operations! { client, a;
     "fraud.namedLists.listItems" => fraud / named_lists.list_items("l", &Default::default());
     "fraud.namedLists.addItems" => fraud / named_lists.add_items("l", vec![], "a", false);
     "fraud.namedLists.removeItems" => fraud / named_lists.remove_items("l", &[], &[], "a");
+    "fraud.historyImports.create" => fraud / history_imports.create(a.body.clone(), "a", None);
+    "fraud.historyImports.get" => fraud / history_imports.get("j");
+    "fraud.historyImports.list" => fraud / history_imports.list(&Default::default());
+    "fraud.historyImports.listRejections" => fraud / history_imports.list_rejections("j", &Default::default());
+    "fraud.historyImports.recordEvents" => fraud / history_imports.record_events("j", 1, vec![], "a", None);
+    "fraud.historyImports.recordLabels" => fraud / history_imports.record_labels("j", 1, vec![], "a", None);
+    "fraud.historyImports.recordListEntries" => fraud / history_imports.record_list_entries("j", 1, vec![], "a", None);
+    "fraud.historyImports.recordCustomerProfiles" => fraud / history_imports.record_customer_profiles("j", 1, vec![], "a", None);
+    "fraud.historyImports.upload" => fraud / history_imports.upload("j", "events", vec![], "a", None);
+    "fraud.historyImports.seal" => fraud / history_imports.seal("j", "a");
+    "fraud.historyImports.cancel" => fraud / history_imports.cancel("j", "a");
+    "fraud.historyImports.rollback" => fraud / history_imports.rollback("j", "a");
+    "fraud.historyImports.retryRebuild" => fraud / history_imports.retry_rebuild("j", "a");
     "paymentLinks.create" => payment_links.create(&a.link, "k");
     "paymentLinks.list" => payment_links.list(vec![]);
     "paymentLinks.get" => payment_links.get("l");
@@ -453,10 +466,22 @@ operations! { client, a;
     "identity.topSources" => identity.top_sources(&a.body);
     "identity.listSessions" => identity.list_sessions(&a.body);
     "identity.agents.verify" => identity / agents.verify(&a.body);
+    "identity.agents.commitReservation" => identity / agents.commit_reservation("r", &a.body);
+    "identity.agents.confirmReservation" => identity / agents.confirm_reservation("r", &a.body);
+    "identity.agents.releaseReservation" => identity / agents.release_reservation("r", &a.body);
     "identity.agentMandates.create" => identity / agent_mandates.create(&a.body);
     "identity.agentMandates.get" => identity / agent_mandates.get("m");
     "identity.agentMandates.list" => identity / agent_mandates.list(&a.body);
     "identity.agentMandates.revoke" => identity / agent_mandates.revoke("m", None);
+    "identity.agentMandates.createConfirmationChallenge" => identity / agent_mandates.create_confirmation_challenge(&a.body);
+    "identity.agentMandates.listReservations" => identity / agent_mandates.list_reservations("m", &a.body);
+    "identity.agents.createReservationConfirmationChallenge" => identity / agents.create_reservation_confirmation_challenge("r");
+    "identity.agents.listVerifications" => identity / agents.list_verifications(&a.body);
+    "identity.agents.getVerification" => identity / agents.get_verification("v");
+    "identity.agents.getPolicy" => identity / agents.get_policy();
+    "identity.agentConfirmationKeys.register" => identity / agent_confirmation_keys.register(&a.body);
+    "identity.agentConfirmationKeys.list" => identity / agent_confirmation_keys.list(&a.body);
+    "identity.agentConfirmationKeys.revoke" => identity / agent_confirmation_keys.revoke("k");
     "marketplace.createCheckoutIntent" => marketplace.create_checkout_intent(&a.body, &a.body, None, "k");
     "marketplace.chargeMarketplaceCard" => marketplace.charge_marketplace_card(&a.body, false, "k");
     "marketplace.chargeMarketplaceCard2d" => marketplace.charge_marketplace_card2d(&a.body, &a.body, None, "k");
@@ -1280,6 +1305,117 @@ fn value_lists_match_the_catalog() {
             "identity",
             "IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS",
             IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_VERIFY_CONTEXT_FIELDS",
+            IDENTITY_AGENT_VERIFY_CONTEXT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS",
+            IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS",
+            IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS",
+            IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ACTION_FAMILIES",
+            IDENTITY_AGENT_ACTION_FAMILIES,
+        ),
+        ("identity", "IDENTITY_AGENT_ACTIONS", IDENTITY_AGENT_ACTIONS),
+        (
+            "identity",
+            "IDENTITY_AGENT_ACTION_NATURES",
+            IDENTITY_AGENT_ACTION_NATURES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ACTION_LIMIT_FORMS",
+            IDENTITY_AGENT_ACTION_LIMIT_FORMS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ACTION_RISKS",
+            IDENTITY_AGENT_ACTION_RISKS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_OUTCOMES",
+            IDENTITY_AGENT_RESERVATION_OUTCOMES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_STATUSES",
+            IDENTITY_AGENT_RESERVATION_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_FIELDS",
+            IDENTITY_AGENT_CONFIRMATION_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_KEY_REGISTER_FIELDS",
+            IDENTITY_AGENT_CONFIRMATION_KEY_REGISTER_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_KEY_PUBLIC_KEY_FIELDS",
+            IDENTITY_AGENT_CONFIRMATION_KEY_PUBLIC_KEY_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS",
+            IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RECOMMENDATION_DECISIONS",
+            IDENTITY_AGENT_RECOMMENDATION_DECISIONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_POLICY_PRESETS",
+            IDENTITY_AGENT_POLICY_PRESETS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RECOMMENDATION_REASON_CODES",
+            IDENTITY_AGENT_RECOMMENDATION_REASON_CODES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_REASON_CODES",
+            IDENTITY_AGENT_CONFIRMATION_REASON_CODES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_ALGORITHMS",
+            IDENTITY_AGENT_CONFIRMATION_ALGORITHMS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES",
+            IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS",
+            IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES",
+            IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES,
         ),
         (
             "marketplace",

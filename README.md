@@ -128,7 +128,7 @@ Money uses canonical minor-unit strings: `10050` = 100.50 TRY. Positive values u
 | `insurance()` | products, reference values, quotes, orders, premium payment and refund, policy files, reconciliation, leads |
 | `subscriptions()` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`; `plans()`, `customers()`, `cards()`, `invoices()`, `portal()`, `products()`, `features()`, `addons()`, `usage()` |
 | `kyc()` | `create_session`, `get_session`, `list_sessions`, `set_jurisdiction`, `set_primary_document`, `upload_document`, `timeline`, `submit`, `manual_review`, `evidence_request`, `merchant_policy`, `update_merchant_policy`, `rotate_webhook_secret`, `webhook_outbox`, `retry_webhook_event`, `erasure_requests` |
-| `identity()` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`; `agents().verify`; `agent_mandates()`: `create`, `get`, `list`, `revoke` |
+| `identity()` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`; `agents()`: `verify`, `commit_reservation`, `confirm_reservation`, `release_reservation`, `create_reservation_confirmation_challenge`, `list_verifications`, `get_verification`, `get_policy`; `agent_mandates()`: `create`, `create_confirmation_challenge`, `get`, `list`, `list_reservations`, `revoke`; `agent_confirmation_keys()`: `register`, `list`, `revoke` |
 | `marketplace()` | split charges (`create_checkout_intent`, `charge_marketplace_card`, `charge_marketplace_card2d`, `charge_marketplace_card3d`), sub-dealers, commissions, payouts, audit log |
 | `send(Request)` | Signed access to other documented `/api/v1/` merchant endpoints |
 | `WebhookVerifier` | Strict v2 HMAC, freshness, ID/type binding and rotation |
@@ -394,7 +394,85 @@ let evidence = client.identity().agents().verify(&json!({
 
 An agent that cannot be verified is an answer (`verification_failed` or `none`), not an error. Only HTTP message signatures are accepted: `agentProof.botTrust` is refused before sending; a missing `agentProof` is sent as `{}`. The idempotency key goes in the body (8–128 of `A-Z a-z 0-9 . _ : -`), not in a header: the same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`. `mandateId` needs `amount`; `amount` and `currency` go together; amounts are canonical minor-unit text. `proof.token` is present only when `proof.verifiable` is true.
 
-**Agent mandates** (`client.identity().agent_mandates()`) record what a user allowed an agent to do: `create(&json!({"subject": {"type": "account", "id": ...}, "agent": {"issuerId": ...}, "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"}, "validUntil": "2027-01-08T00:00:00Z"}))`, `get(mandate_id)`, `list(&json!({"limit": 20, "status": "active"}))` (a `CursorPage`, newest first; send `next_cursor` back as `cursor`) and `revoke(mandate_id, Some("user_request"))`. `perTransactionMax` cannot exceed `totalMax`. A mandate that is not found (or another merchant's) is `Error::Api` with status 404 and code `identity.agent_mandate.not_found`, although the gateway answers it with HTTP 200. Requests are checked before sending; errors name the field, never its value. Values: `IDENTITY_AGENT_*` lists and `identity_agent_error_code`.
+**Agent mandates** (`client.identity().agent_mandates()`) record what a user allowed an agent to do: `create(&json!({"subject": {"type": "account", "id": ...}, "agent": {"issuerId": ...}, "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"}, "validUntil": "2027-01-08T00:00:00Z"}))`, `get(mandate_id)`, `list(&json!({"limit": 20, "status": "active"}))` (a `CursorPage`, newest first; send `next_cursor` back as `cursor`) and `revoke(mandate_id, Some("user_request"))`. `perTransactionMax` cannot exceed `totalMax`. A mandate that is not found (or another merchant's) is `Error::Api` with status 404 and code `identity.agent_mandate.not_found` (the gateway answers HTTP 404). Requests are checked before sending; errors name the field, never its value. Values: `IDENTITY_AGENT_*` lists and `identity_agent_error_code`.
+
+**Action scope and two-step reservation.** A mandate can list what the agent may do (`actions`, codes from `IDENTITY_AGENT_ACTIONS` such as `transfer.fast` or `account.transactions_read`, or your own `custom:<name>`), which tools it may call (`tools`), on which host (`audience`), how much per time window (`velocity`) and above which amount the user must confirm (`confirmationAbove`). Mandates without these fields behave as before. To debit only when your tool really ran, hold the amount first, then confirm or give it back:
+
+```rust
+let tool_arguments = json!({"amount": "12500", "currency": "TRY", "recipient": "payee-001"});
+let digest = IdentityAgents::arguments_digest(&tool_arguments)?; // "sha256:…"
+let agents = client.identity().agents();
+let evidence = agents.verify(&json!({
+    "agentProof": {"httpSignature": signature},
+    "surface": "mcp", "idempotencyKey": "order-42-attempt-1",
+    "mandateId": mandate_id, "amount": "12500", "currency": "TRY", "subjectRef": "customer-42",
+    "context": {"toolName": "create_transfer", "recipientRef": "payee-001"},
+    "action": "transfer.fast", "argumentsDigest": digest, "reserve": true, "reserveTtlSeconds": 120,
+})).await?;
+// Present only when mandateReservation.performed is true and the outcome is allowed.
+let reservation_id = evidence["mandateReservation"]["reservationId"].as_str().unwrap_or_default();
+match run_your_transfer_tool(&tool_arguments).await {
+    Ok(_) => {
+        agents.commit_reservation(reservation_id, &json!({
+            "amount": "12500", "argumentsDigest": digest, "idempotencyKey": "order-42-commit-1",
+        })).await?;
+    }
+    Err(_) => {
+        agents.release_reservation(reservation_id, &json!({"idempotencyKey": "order-42-release-1"})).await?;
+    }
+}
+```
+
+`reserve` and `consume` cannot both be true; `reserveTtlSeconds` (10-900, default 300) needs `reserve: true`; a hold that is neither committed nor released is given back when it expires. Commit and release answer `outcome` (`IDENTITY_AGENT_RESERVATION_OUTCOMES`) with `applied`; a committed hold is never reversed; a reservation that is not found is `Error::Api` with status 404 and code `identity.agent_mandate.reservation_not_found`. With `action`, `amount` is no longer required with a mandate (actions that move no money); the context may carry `accountRef`, `lookbackDays` (0-3660), `instrumentRef` and `institutionRef`. `arguments_digest` is `sha256:` and the hex SHA-256 of the canonical JSON (RFC 8785) of the value, with members sorted; whole numbers only, decided by value (`1.0` is `1`): pass amounts and decimals as strings, or it is `Error::Invalid`. The mandate is evidence: it does not start or stop a payment; your own rule decides.
+
+**User confirmation with a passkey.** When a mandate asks for the user's confirmation (an action with `requiresConfirmation`, or an amount above `confirmationAbove`), the user confirms with a passkey on your own domain. Register the passkey's public key once, get a single-use challenge, let your page run the passkey prompt, then send the assertion:
+
+```rust
+// Once, after the user created a passkey on your page: register its public key (a JWK).
+client.identity().agent_confirmation_keys().register(&json!({
+    "subject": {"type": "account", "id": "customer-42"},
+    "credentialId": credential_id,
+    "publicKey": {"kty": "EC", "crv": "P-256", "x": x, "y": y},
+    "algorithm": "ES256",
+    "rpId": "shop.example.com",
+})).await?;
+
+// A held amount, in three steps: reserve (verify with "reserve": true) → confirm → your tool → commit.
+let challenge = agents.create_reservation_confirmation_challenge(reservation_id).await?;
+// Your page calls navigator.credentials.get({ publicKey: { challenge: <challenge["challenge"], base64url-decoded>,
+// rpId: "shop.example.com", allowCredentials: [...] } }) and posts the result back to your server.
+let confirmed = agents.confirm_reservation(reservation_id, &json!({
+    "idempotencyKey": "order-42-confirm-1",
+    "confirmation": {
+        "type": "webauthn", "challengeId": challenge["challengeId"],
+        "credentialId": credential_id, "clientDataJSON": client_data_json,
+        "authenticatorData": authenticator_data, "signature": signature,   // all base64url
+    },
+})).await?;
+if confirmed["outcome"] != "confirmed" {
+    // confirmation_invalid (see confirmationReason), reservation_expired, ...: do not run the tool.
+    agents.release_reservation(reservation_id, &json!({"idempotencyKey": "order-42-release-1"})).await?;
+    return Ok(());
+}
+match run_your_transfer_tool(&tool_arguments).await {
+    // The hold is confirmed: the commit needs no assertion.
+    Ok(()) => {
+        agents.commit_reservation(reservation_id, &json!({
+            "amount": "12500", "argumentsDigest": digest, "idempotencyKey": "order-42-commit-1",
+        })).await?;
+    }
+    // On failure the release gives the amount back.
+    Err(_) => {
+        agents.release_reservation(reservation_id, &json!({"idempotencyKey": "order-42-release-1"})).await?;
+    }
+}
+```
+
+`confirm_reservation` verifies the assertion and records it on the hold; the hold stays `reserved` (same expiry) and can still be released. Its `outcome` is `confirmed` (already confirmed: `confirmed` with `applied: false`), `confirmation_invalid` with `confirmationReason`, `reservation_expired`, `reservation_committed` or `reservation_released`. You can also send the assertion directly as `confirmation` of `commit_reservation`. Commit, confirm and release answers always carry `userConfirmed` (a verified confirmation is recorded on the hold). When the mandate itself was confirmed with a passkey, a verify that debits or holds reads `agent.mandate.userConfirmed: true`; that is not a confirmation of this use.
+
+A mandate itself can be confirmed: `agent_mandates().create_confirmation_challenge(&request)` with the exact request you will create, then `create` with the same request plus `confirmation`; the mandate then reads `userConfirmation` (`method` `passkey`, `confirmed`, `confirmedAt`, `credentialIdHash`). An assertion that does not verify is 400 `identity.agent_mandate.confirmation_invalid` with `details.reason` (`IDENTITY_AGENT_CONFIRMATION_REASON_CODES`). When a hold needs confirmation, a commit without it answers `confirmation_required` and the hold stays open; a one-step debit (`consume: true`) is refused with `confirmation_required`, so use reserve → confirm → commit. `agent_confirmation_keys().list(&json!({"subject": {...}, "status": "active"}))` (the customer id travels in the body) and `revoke(key_id)`; the public key and the raw credential id are never returned. `agent_mandates().list_reservations(mandate_id, &json!({"status": "reserved"}))` lists a mandate's holds with their state. The SDK checks the shape and sizes of the assertion only; Lunixi verifies it against the registered key.
+
+**Body binding, policy recommendation and verification records.** If the agent's signature covers the request body (`content-digest`), forward the `Content-Digest` header as `contentDigest` and the digest of the body you received as `bodyDigest`: `IdentityAgents::content_digest(&body_bytes)` returns `sha-256=:<base64>:` (bytes as they are, a `&str` as UTF-8). The raw body is never sent. The answer carries `bodyBound` (and `bodyDigestAlgorithm` when bound). When you chose an agent policy in the panel (`strict`, `balanced` or `observe`), verify answers carry `recommendation` (`decision` `allow`, `deny` or `require_confirmation`, `reasonCodes`, `policy`, `policyVersion`; with `observe` also `wouldDecide`). It is advice about the agent's call: it never starts or stops a payment and is not a fraud decision; your own rule still decides, and a hold made by the call stays held until you release it. `agents().get_policy()` reads the chosen policy (changed in the panel only). `agents().list_verifications(&json!({"recommendation": "deny", "createdFrom": "2026-12-01T00:00:00Z"}))` and `get_verification(verification_id)` read the durable record of every verification; a record that is not found is `Error::Api` with status 404 and code `identity.agent_verification.not_found`.
 
 **Marketplace** (`client.marketplace()`). Split charges take the seller legs as a JSON array of `{subDealerId, amountMinor, scenario?}` (`scenario` a JSON object; `serde_json::to_value(&sellers)` of `MarketplaceSeller` values gives the same legs) and `multi_seller_policy` (`ALL_OR_NOTHING` by default); the legs must add up to `amount`, or nothing is sent. They require a persisted `Idempotency-Key` of 16–128 characters, like every payment mutation here. `charge_marketplace_card2d` / `3d` also require the fields of `MARKETPLACE_CHARGE_REQUIRED_FIELDS`, at least one basket item and complete order details; `price` / `paidPrice` and a non-boolean `preauth` are refused. Card data is sent as given and never put in an error. `create_checkout_intent` turns an answer without a token or form into `Error::Api`. `marketplace_onboarding_url(&link, None)` gives the dealer onboarding URL.
 

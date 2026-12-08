@@ -1,5 +1,5 @@
 use crate::{
-    Client, Error, Method, Request, Response, Result,
+    Client, CursorPage, Error, Method, Request, Response, Result,
     client::{require_key, valid_id},
 };
 use serde_json::Value;
@@ -27,6 +27,22 @@ pub const FRAUD_EVENT_TYPES: &[&str] = &[
     fraud_events::SERVICE_RECOVERED,
     fraud_events::REPORT_READY,
     fraud_events::UK_CLAIM_DEADLINE,
+];
+/// `code` of a decision warning (`data.warnings[]` of `evaluate`). Each
+/// warning names a request field that was missing and the check family that
+/// is weaker without it. Warnings are informational: they never change the
+/// decision. New codes may be added; ignore unknown ones.
+pub const FRAUD_DECISION_WARNING_CODES: &[&str] = &["field_missing"];
+/// `affects` of a decision warning: the check family that is weaker without
+/// the missing field. New families may be added; ignore unknown ones.
+pub const FRAUD_DECISION_WARNING_AFFECTS: &[&str] = &[
+    "customer_history",
+    "amount_rules",
+    "outcome_labels",
+    "device_signals",
+    "network_signals",
+    "card_signals",
+    "payee_history",
 ];
 /// Most events in one `record_batch` call.
 pub const FRAUD_EVENT_BATCH_LIMIT: usize = 500;
@@ -203,11 +219,262 @@ impl FraudNamedLists<'_> {
         self.write(Method::POST, path, Some(body), actor_id).await
     }
 }
+/// History import: up to 13 months of past events, outcome labels, block /
+/// trusted list entries and declared customer profiles, sent before going
+/// live so customer history, amount rules and outcome-based checks work from
+/// the first decision. Imported rows are not billed and raise no alerts.
+///
+/// Writes need the `fraud:override` permission and take `actor_id`, sent as
+/// `X-Actor-Id` (the person in your organization running the import, 1–64
+/// characters of letters, digits and `. _ @ + -`); reads need
+/// `fraud:view_decisions`. A batch is identified by kind + `batchSeq`:
+/// sending the same batch again returns the stored result
+/// (`replayed: true`). A bad row is rejected with a code (`rejections[]`);
+/// the rest of the batch is kept.
+pub struct FraudHistoryImports<'a> {
+    client: &'a Client,
+}
+impl FraudHistoryImports<'_> {
+    async fn write(
+        &self,
+        path: String,
+        body: Option<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        let actor = crate::named_list::actor_id(actor_id)?;
+        let mut request = Request::new(Method::POST, path);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        if let Some(key) = idempotency_key.filter(|key| !key.is_empty()) {
+            request = request.idempotency_key(key);
+        }
+        self.client
+            .send_as(request, crate::client::JSON_ACCEPT, Some(actor))
+            .await
+    }
+    async fn record(
+        &self,
+        kind: &str,
+        job_id: &str,
+        batch_seq: u32,
+        rows: Vec<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        let path = crate::history_import::batch_path(job_id, kind)?;
+        let body = crate::history_import::batch_body(kind, batch_seq, rows)?;
+        self.write(path, Some(body), actor_id, idempotency_key)
+            .await
+    }
+    async fn action(&self, job_id: &str, action: &str, actor_id: &str) -> Result<Response> {
+        let path = format!("{}/{action}", crate::history_import::job_path(job_id)?);
+        self.write(path, None, actor_id, None).await
+    }
+    /// Opens a job (`rangeFrom`, optional `cutoverAt`, `kinds`, `label`).
+    /// `rangeFrom` is at most 13 months before `cutoverAt` (default: now);
+    /// timestamps need an explicit offset. `idempotency_key` is optional.
+    pub async fn create(
+        &self,
+        job: Value,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        crate::history_import::validate_create(&job)?;
+        self.write(
+            crate::history_import::PATH.to_string(),
+            Some(job),
+            actor_id,
+            idempotency_key,
+        )
+        .await
+    }
+    /// Job status, per-kind counters, imported time range and field coverage.
+    pub async fn get(&self, job_id: &str) -> Result<Response> {
+        let path = crate::history_import::job_path(job_id)?;
+        self.client.send(Request::new(Method::GET, path)).await
+    }
+    /// Your jobs, newest first.
+    pub async fn list(&self, query: &crate::HistoryImportListQuery) -> Result<CursorPage> {
+        let mut request = Request::new(Method::GET, crate::history_import::PATH);
+        request.query = crate::history_import::list_query(query)?;
+        let response = self.client.send(request).await?;
+        Ok(crate::route_table::to_page(&response))
+    }
+    /// Rejected rows of a job (your `eventId` / `ref` and a code; values are
+    /// not stored).
+    pub async fn list_rejections(
+        &self,
+        job_id: &str,
+        query: &crate::HistoryImportRejectionsQuery,
+    ) -> Result<CursorPage> {
+        let mut request = Request::new(
+            Method::GET,
+            format!("{}/rejections", crate::history_import::job_path(job_id)?),
+        );
+        request.query = crate::history_import::rejections_query(query)?;
+        let response = self.client.send(request).await?;
+        Ok(crate::route_table::to_page(&response))
+    }
+    /// Uploads up to 500 past events in the live event format. Events must be
+    /// before the job's `cutoverAt` and not before `rangeFrom`. `batch_seq`
+    /// is 1, 2, 3, … per kind.
+    pub async fn record_events(
+        &self,
+        job_id: &str,
+        batch_seq: u32,
+        events: Vec<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        self.record(
+            "events",
+            job_id,
+            batch_seq,
+            events,
+            actor_id,
+            idempotency_key,
+        )
+        .await
+    }
+    /// Uploads up to 1,000 outcome labels (`fraud`, `legit`,
+    /// `loss_non_fraud`), each bound to one of your events by `eventId` (or
+    /// the `paymentId` of an imported event). Needs the `labels` kind.
+    pub async fn record_labels(
+        &self,
+        job_id: &str,
+        batch_seq: u32,
+        labels: Vec<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        self.record(
+            "labels",
+            job_id,
+            batch_seq,
+            labels,
+            actor_id,
+            idempotency_key,
+        )
+        .await
+    }
+    /// Uploads up to 1,000 block / trusted list entries. They take effect on
+    /// live decisions as soon as they are written. Needs the `list_entries`
+    /// kind.
+    pub async fn record_list_entries(
+        &self,
+        job_id: &str,
+        batch_seq: u32,
+        entries: Vec<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        self.record(
+            "list_entries",
+            job_id,
+            batch_seq,
+            entries,
+            actor_id,
+            idempotency_key,
+        )
+        .await
+    }
+    /// Uploads up to 1,000 declared customer profiles (monthly income and/or
+    /// expected monthly volume as `{ amount, currency }` with a minor-unit
+    /// string amount). For each customer the latest `declaredAt` wins. Needs
+    /// the `customer_profiles` kind.
+    pub async fn record_customer_profiles(
+        &self,
+        job_id: &str,
+        batch_seq: u32,
+        profiles: Vec<Value>,
+        actor_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<Response> {
+        self.record(
+            "customer_profiles",
+            job_id,
+            batch_seq,
+            profiles,
+            actor_id,
+            idempotency_key,
+        )
+        .await
+    }
+    /// Splits `rows` of one kind (one of
+    /// [`HISTORY_IMPORT_KINDS`](crate::HISTORY_IMPORT_KINDS)) into batches of
+    /// the largest allowed size and uploads them one after another, numbering
+    /// them from `start_batch_seq` (default 1). Every batch is checked before
+    /// the first one is sent. To resume after an error, call again with the
+    /// remaining rows and the next `batchSeq`; an already uploaded batch with
+    /// the same content is returned as stored, not written twice.
+    pub async fn upload(
+        &self,
+        job_id: &str,
+        kind: &str,
+        rows: Vec<Value>,
+        actor_id: &str,
+        start_batch_seq: Option<u32>,
+    ) -> Result<crate::HistoryImportUploadSummary> {
+        let size = crate::history_import::batch_size(kind)?;
+        if rows.is_empty() {
+            return Err(Error::Invalid("rows: a non-empty list"));
+        }
+        crate::history_import::job_path(job_id)?;
+        crate::named_list::actor_id(actor_id)?;
+        let start = crate::history_import::batch_seq(start_batch_seq.unwrap_or(1))?;
+        let batches = rows.len().div_ceil(size);
+        let last = u32::try_from(batches - 1)
+            .ok()
+            .and_then(|extra| start.checked_add(extra))
+            .ok_or(Error::Invalid("batchSeq: 1 to 2147483647"))?;
+        crate::history_import::batch_seq(last)?;
+        for chunk in rows.chunks(size) {
+            crate::history_import::validate_rows(kind, chunk)?;
+        }
+        let mut summary = crate::HistoryImportUploadSummary::default();
+        for (seq, chunk) in (start..=last).zip(rows.chunks(size)) {
+            let response = self
+                .record(kind, job_id, seq, chunk.to_vec(), actor_id, None)
+                .await?;
+            summary.add(seq, response.data.as_ref());
+        }
+        Ok(summary)
+    }
+    /// Marks the upload as finished; counters are built in the background.
+    pub async fn seal(&self, job_id: &str, actor_id: &str) -> Result<Response> {
+        self.action(job_id, "seal", actor_id).await
+    }
+    /// Stops an open job. Imported rows are kept; use `rollback` to remove
+    /// them.
+    pub async fn cancel(&self, job_id: &str, actor_id: &str) -> Result<Response> {
+        self.action(job_id, "cancel", actor_id).await
+    }
+    /// Removes the rows written by this job (live data is never touched).
+    /// Allowed before counters are built. Large jobs are removed in parts:
+    /// call again while the result's `completed` is false.
+    pub async fn rollback(&self, job_id: &str, actor_id: &str) -> Result<Response> {
+        self.action(job_id, "rollback", actor_id).await
+    }
+    /// Queues a failed job again; building continues from the last completed
+    /// step.
+    pub async fn retry_rebuild(&self, job_id: &str, actor_id: &str) -> Result<Response> {
+        self.action(job_id, "retry-rebuild", actor_id).await
+    }
+}
 impl<'a> Fraud<'a> {
     /// Named lists (`@list:<slug>` in rule values). The handle borrows the
     /// client, not this facade, so it can be kept in a variable.
     pub fn named_lists(&self) -> FraudNamedLists<'a> {
         FraudNamedLists {
+            client: self.client,
+        }
+    }
+    /// History import (`/api/v1/fraud/history-imports`). The handle borrows
+    /// the client, not this facade, so it can be kept in a variable.
+    pub fn history_imports(&self) -> FraudHistoryImports<'a> {
+        FraudHistoryImports {
             client: self.client,
         }
     }
@@ -220,6 +487,8 @@ impl Fraud<'_> {
         }
     }
     /// Evaluates a transaction; unknown fields and tenant spoofing fail locally.
+    /// A card-present transaction sends channel `card_present` and
+    /// `pointOfSale`; only the `pointOfSale` key set is checked locally.
     pub async fn evaluate(&self, body: Value) -> Result<Response> {
         let object = body.as_object().ok_or(Error::Invalid("fraud object"))?;
         let fields = [
@@ -246,6 +515,7 @@ impl Fraud<'_> {
             "billPayment",
             "loanApplication",
             "payout",
+            "pointOfSale",
             "customer",
             "device",
             "session",
@@ -258,6 +528,9 @@ impl Fraud<'_> {
         ];
         if object.keys().any(|k| !fields.contains(&k.as_str())) {
             return Err(Error::Invalid("unknown fraud field"));
+        }
+        if let Some(pos) = object.get("pointOfSale").filter(|v| !v.is_null()) {
+            crate::card_present::validate_point_of_sale(pos)?;
         }
         self.client
             .send(Request::new(Method::POST, "/api/v1/fraud/decisions/evaluate").json(body))

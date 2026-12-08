@@ -16,7 +16,7 @@ fn ok(_: usize, _: &Incoming) -> Reply {
 
 #[test]
 fn route_table_and_helpers() {
-    assert_eq!(IDENTITY_ROUTES.len(), 13);
+    assert_eq!(IDENTITY_ROUTES.len(), 25);
     assert!(IDENTITY_ROUTES.iter().all(|route| !route.step_up));
     let links = json!({
         "linkedAccounts": [{"accountKeyHash": "h1"}],

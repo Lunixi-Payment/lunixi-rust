@@ -77,7 +77,7 @@ pub(crate) fn actor_id(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-fn is_uuid(value: &str) -> bool {
+pub(crate) fn is_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(i, b)| match i {
