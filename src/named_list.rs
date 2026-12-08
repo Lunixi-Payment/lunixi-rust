@@ -137,10 +137,10 @@ pub(crate) fn validate_create(list: &Value) -> Result<()> {
             "slug: a lowercase letter, then 1-63 lowercase letters, digits or underscores",
         ));
     }
-    if !object
+    if object
         .get("label")
         .and_then(Value::as_str)
-        .is_some_and(|label| !label.trim().is_empty())
+        .is_none_or(|label| label.trim().is_empty())
     {
         return Err(Error::Invalid("label is required"));
     }
@@ -204,10 +204,10 @@ pub(crate) fn validate_items(items: &[Value]) -> Result<()> {
             NAMED_LIST_ITEM_FIELDS,
             "unknown named list item field",
         )?;
-        if !object
+        if object
             .get("value")
             .and_then(Value::as_str)
-            .is_some_and(|v| !v.is_empty() && v.chars().count() <= NAMED_LIST_MAX_VALUE)
+            .is_none_or(|v| v.is_empty() || v.chars().count() > NAMED_LIST_MAX_VALUE)
         {
             return Err(Error::Invalid(
                 "item value: a non-empty string of at most 256 characters",

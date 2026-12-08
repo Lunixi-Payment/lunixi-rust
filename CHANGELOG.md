@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.5.1 — 2026-12-08
+
+- 4.5.0 was tagged but not published: the public repository CI failed on Clippy `nonminimal_bool` (Rust 1.89) in the named list checks and on `cargo audit` (`serde_json` 1.0.154). The named list label and item value checks are rewritten without the double negation; behaviour unchanged. `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650). Everything listed under 4.5.0 ships in 4.5.1.
+
 ## 4.5.0 — 2026-12-08
 
 - Fraud: named lists (`/api/v1/fraud/named-lists`), referenced in rule values as `@list:<slug>`; changes reach decisions within seconds without republishing the flow. `client.fraud().named_lists()` with `list(include_archived)`, `create(list, actor_id)`, `update(list_id, changes, actor_id)`, `archive(list_id, actor_id)`, `list_items(list_id, &NamedListItemsQuery)`, `add_items(list_id, items, actor_id, dry_run)`, `remove_items(list_id, values, item_ids, actor_id)`; new `FraudNamedLists` and `NamedListItemsQuery`. Needs the `fraud:manage_lists` permission. Writes send `actor_id` as `X-Actor-Id` (the person making the change, written to the audit log; 1-64 characters of letters, digits and `. _ @ + -`, checked before sending). `add_items` takes up to 5,000 values per call and returns a `verdict` per row (`new`, `already_listed`, `duplicate_in_request`, `invalid` with a `reason`); a dry run writes nothing. Unknown fields, a bad slug or value kind, a list id that is not a UUID and over-long texts are rejected before sending. New values `NAMED_LIST_VALUE_KINDS`, `NAMED_LIST_PERSONAL_DATA_KINDS`, `NAMED_LIST_ITEM_VERDICTS`, `NAMED_LIST_ITEM_REASONS`, `NAMED_LIST_SCOPES`, `NAMED_LIST_STATUSES`, `NAMED_LIST_CREATE_FIELDS`, `NAMED_LIST_UPDATE_FIELDS`, `NAMED_LIST_ITEM_FIELDS`, `NAMED_LIST_REMOVE_FIELDS`, `NAMED_LIST_REFERENCE_PREFIX` and the `NAMED_LIST_MAX_*` limits.
