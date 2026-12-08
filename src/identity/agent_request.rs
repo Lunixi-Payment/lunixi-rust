@@ -17,7 +17,7 @@ use super::values::{
     IDENTITY_AGENT_CONFIRMATION_KEY_REGISTER_FIELDS, IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES,
     IDENTITY_AGENT_MANDATE_STATUSES, IDENTITY_AGENT_PRODUCT_CONTEXTS,
     IDENTITY_AGENT_RECOMMENDATION_DECISIONS, IDENTITY_AGENT_RESERVATION_STATUSES,
-    IDENTITY_AGENT_SURFACES, is_identity_agent_action_code,
+    IDENTITY_AGENT_SURFACES, IDENTITY_AGENT_VERIFY_INCLUDE_VALUES, is_identity_agent_action_code,
 };
 use crate::{Error, Response, Result, route_table::minor_text};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -47,6 +47,8 @@ const MAX_JWK_MEMBER: usize = 700;
 const MAX_JWK_ALG: usize = 16;
 const MAX_JWK_KID: usize = 128;
 const MAX_RP_ID: usize = 253;
+const MAX_RECIPIENT_DISPLAY: usize = 128;
+const MAX_RECIPIENT_DISPLAY_DIGITS: usize = 6;
 
 const VERIFY_FIELDS: &[&str] = super::values::IDENTITY_AGENT_VERIFY_FIELDS;
 const SIGNATURE_FIELDS: &[&str] = super::values::IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS;
@@ -128,6 +130,12 @@ fn reference(value: &str) -> bool {
         && !value
             .chars()
             .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+}
+
+/// An agent signing key id (`keyid`): 1-128 printable ASCII characters
+/// without spaces.
+fn agent_key_id(value: &str) -> bool {
+    (1..=128).contains(&value.len()) && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
 /// A UUID (versions 1-8, RFC 4122 variant), any letter case.
@@ -318,6 +326,22 @@ pub(crate) fn reservation_id(value: &str) -> Result<String> {
 pub(crate) fn mandate_id(value: &str) -> Result<String> {
     checked_uuid(value, "mandateId must be a UUID")
 }
+
+/// A session id: the UUID of `session.id` (trimmed).
+pub(crate) fn session_id(value: &str) -> Result<String> {
+    checked_uuid(value, "sessionId must be a UUID")
+}
+
+/// An agent session token: `ags_` and 43 base64url characters (32 bytes).
+fn session_token(value: &str) -> bool {
+    value
+        .strip_prefix("ags_")
+        .is_some_and(|rest| rest.len() == 43 && base64url(rest))
+}
+
+/// The message names the field, never the token.
+const SESSION_TOKEN_INVALID: &str =
+    "sessionToken has an invalid format (ags_ and 43 base64url characters)";
 
 fn http_signature(value: &Value) -> Result<Value> {
     let proof = closed(
@@ -664,6 +688,220 @@ pub(crate) fn verify_body(request: &Value) -> Result<Value> {
     )? {
         out.insert("argumentsDigest".into(), Value::String(digest));
     }
+    if let Some(token) = text(
+        body.get("sessionToken"),
+        47,
+        session_token,
+        SESSION_TOKEN_INVALID,
+    )? {
+        out.insert("sessionToken".into(), Value::String(token));
+    }
+    if let Some(include) = verify_include(body.get("include"))? {
+        out.insert("include".into(), include);
+    }
+    Ok(Value::Object(out))
+}
+
+/// `include` of `agents().verify`: distinct values of
+/// [`IDENTITY_AGENT_VERIFY_INCLUDE_VALUES`]; missing, `null` or `[]` sends
+/// nothing.
+fn verify_include(value: Option<&Value>) -> Result<Option<Value>> {
+    const MESSAGE: &str = "include must be a list of at most 2 of trust, agentHistory";
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(list)) if list.is_empty() => Ok(None),
+        Some(Value::Array(list)) if list.len() <= IDENTITY_AGENT_VERIFY_INCLUDE_VALUES.len() => {
+            let mut checked: Vec<Value> = Vec::with_capacity(list.len());
+            for entry in list {
+                let value = Value::String(one_of(
+                    Some(entry),
+                    IDENTITY_AGENT_VERIFY_INCLUDE_VALUES,
+                    MESSAGE,
+                )?);
+                if checked.contains(&value) {
+                    return fail(
+                        "include lists a value twice (each of trust, agentHistory at most once)",
+                    );
+                }
+                checked.push(value);
+            }
+            Ok(Some(Value::Array(checked)))
+        }
+        Some(_) => fail(MESSAGE),
+    }
+}
+
+/// Body of `POST /api/v1/identity/agents/sessions`: `surface`, `mandateId`,
+/// `subjectRef` and `idempotencyKey` are required; `ttlSeconds` 60-86400,
+/// `idleTimeoutSeconds` 60-3600, `context` only `{toolName}`.
+pub(crate) fn open_session_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_SESSION_OPEN_FIELDS,
+        "agents.openSession request must be a JSON object",
+        "agents.openSession request does not accept this field (see IDENTITY_AGENT_SESSION_OPEN_FIELDS)",
+    )?;
+    let mut out = Map::new();
+    out.insert("agentProof".into(), agent_proof(body.get("agentProof"))?);
+    out.insert(
+        "surface".into(),
+        Value::String(one_of(
+            body.get("surface"),
+            IDENTITY_AGENT_SURFACES,
+            "surface must be one of api, mcp",
+        )?),
+    );
+    let Some(mandate) = body.get("mandateId").and_then(Value::as_str) else {
+        return fail("mandateId must be a UUID");
+    };
+    out.insert("mandateId".into(), Value::String(mandate_id(mandate)?));
+    out.insert(
+        "subjectRef".into(),
+        Value::String(required_text(
+            body.get("subjectRef"),
+            MAX_REFERENCE,
+            reference,
+            "subjectRef is required",
+            "subjectRef must be 1-256 characters without leading or trailing whitespace",
+        )?),
+    );
+    out.insert(
+        "idempotencyKey".into(),
+        Value::String(key(body.get("idempotencyKey"))?),
+    );
+    if let Some(ttl) = integer(
+        body.get("ttlSeconds"),
+        60,
+        86_400,
+        "ttlSeconds must be an integer from 60 to 86400",
+    )? {
+        out.insert("ttlSeconds".into(), Value::from(ttl));
+    }
+    if let Some(idle) = integer(
+        body.get("idleTimeoutSeconds"),
+        60,
+        3_600,
+        "idleTimeoutSeconds must be an integer from 60 to 3600",
+    )? {
+        out.insert("idleTimeoutSeconds".into(), Value::from(idle));
+    }
+    if body.get("context").is_some_and(|value| !value.is_null()) {
+        let context = closed(
+            body.get("context"),
+            super::values::IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS,
+            "context must be a JSON object",
+            "context does not accept this field (toolName)",
+        )?;
+        if let Some(name) = text(
+            context.get("toolName"),
+            128,
+            tool_name,
+            "context.toolName has an invalid format (1-128 of A-Z a-z 0-9 . _ : / -)",
+        )? {
+            let mut checked = Map::new();
+            checked.insert("toolName".into(), Value::String(name));
+            out.insert("context".into(), Value::Object(checked));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// Body of `POST /api/v1/identity/agents/sessions/introspect`:
+/// `{sessionToken, agentProof?}`. The proof is sent only when given (with it
+/// the answer carries `session.binding`).
+pub(crate) fn introspect_session_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS,
+        "agents.introspectSession request must be a JSON object",
+        "agents.introspectSession request does not accept this field (sessionToken, agentProof)",
+    )?;
+    let mut out = Map::new();
+    out.insert(
+        "sessionToken".into(),
+        Value::String(required_text(
+            body.get("sessionToken"),
+            47,
+            session_token,
+            "sessionToken is required",
+            SESSION_TOKEN_INVALID,
+        )?),
+    );
+    if let Some(proof) = body.get("agentProof") {
+        out.insert("agentProof".into(), agent_proof(Some(proof))?);
+    }
+    Ok(Value::Object(out))
+}
+
+/// Body of `POST /api/v1/identity/agents/sessions/{sessionId}/refresh`:
+/// `{idempotencyKey, ttlSeconds?}`.
+pub(crate) fn refresh_session_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_SESSION_REFRESH_FIELDS,
+        "agents.refreshSession request must be a JSON object",
+        "agents.refreshSession request does not accept this field (idempotencyKey, ttlSeconds)",
+    )?;
+    let mut out = Map::new();
+    out.insert(
+        "idempotencyKey".into(),
+        Value::String(key(body.get("idempotencyKey"))?),
+    );
+    if let Some(ttl) = integer(
+        body.get("ttlSeconds"),
+        60,
+        86_400,
+        "ttlSeconds must be an integer from 60 to 86400",
+    )? {
+        out.insert("ttlSeconds".into(), Value::from(ttl));
+    }
+    Ok(Value::Object(out))
+}
+
+/// Body of `POST /api/v1/identity/agents/sessions/{sessionId}/end`:
+/// `{endReason?}`; `null` is `{}` (logout).
+pub(crate) fn end_session_body(request: &Value) -> Result<Value> {
+    let empty = Value::Object(Map::new());
+    let request = if request.is_null() { &empty } else { request };
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_SESSION_END_FIELDS,
+        "agents.endSession request must be a JSON object",
+        "agents.endSession request does not accept this field (endReason)",
+    )?;
+    let mut out = Map::new();
+    if given(body.get("endReason")) {
+        let reason = one_of(
+            body.get("endReason"),
+            super::values::IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS,
+            "endReason must be one of logout, ended_by_merchant",
+        )?;
+        out.insert("endReason".into(), Value::String(reason));
+    }
+    Ok(Value::Object(out))
+}
+
+/// Filters of `agent_mandates().list_sessions`: `limit` (1-100), `cursor`,
+/// `status`.
+pub(crate) fn session_list_query(filters: &Value) -> Result<Value> {
+    let empty = Value::Object(Map::new());
+    let filters = if filters.is_null() { &empty } else { filters };
+    let query = closed(
+        Some(filters),
+        &["limit", "cursor", "status"],
+        "agentMandates.listSessions filters must be a JSON object",
+        "agentMandates.listSessions filters do not accept this field (limit, cursor, status)",
+    )?;
+    let mut out = Map::new();
+    page(&query, &mut out)?;
+    if given(query.get("status")) {
+        let status = one_of(
+            query.get("status"),
+            super::values::IDENTITY_AGENT_SESSION_STATUSES,
+            "status must be one of active, ended, expired",
+        )?;
+        out.insert("status".into(), Value::String(status));
+    }
     Ok(Value::Object(out))
 }
 
@@ -728,10 +966,12 @@ fn scope(value: &Value) -> Result<Value> {
 }
 
 /// Body of `POST /api/v1/identity/agent-mandates`:
-/// `{subject: {type: "account", id}, agent: {issuerId, actorId?},
+/// `{subject: {type: "account", id}, agent: {issuerId},
 /// limits: {perTransactionMax, totalMax, currency, maxCount?},
 /// scope?: {productContexts?, recipientRefs?}, validFrom?, validUntil}`.
-/// `perTransactionMax` cannot exceed `totalMax` (compared exactly).
+/// `perTransactionMax` cannot exceed `totalMax` (compared exactly). Without
+/// money limits the mandate needs `actions` (the server accepts it only when
+/// every action moves no amount).
 pub(crate) fn create_mandate_body(request: &Value) -> Result<Value> {
     let body = closed(
         Some(request),
@@ -739,15 +979,195 @@ pub(crate) fn create_mandate_body(request: &Value) -> Result<Value> {
         "agentMandates.create request must be a JSON object",
         "agentMandates.create request does not accept this field (see IDENTITY_AGENT_MANDATE_CREATE_FIELDS)",
     )?;
+    let mut out = mandate_fields(&body)?;
+    if let Some(value) = body.get("confirmation") {
+        out.insert("confirmation".into(), confirmation(value)?);
+    }
+    Ok(Value::Object(out))
+}
 
+/// Body of `POST /api/v1/identity/agent-mandates/{mandateId}/delegations`:
+/// the mandate fields (checked as a create, the no-money rule included), the
+/// delegating agent's `agentProof` (with `httpSignature`) and the
+/// `idempotencyKey`; no `confirmation`.
+pub(crate) fn delegation_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_DELEGATION_CREATE_FIELDS,
+        "agentMandates.createDelegation request must be a JSON object",
+        "agentMandates.createDelegation request does not accept this field (see IDENTITY_AGENT_DELEGATION_CREATE_FIELDS; a delegated mandate takes no confirmation)",
+    )?;
+    if !given(body.get("agentProof")) {
+        return fail("agentProof is required");
+    }
+    let proof = agent_proof(body.get("agentProof"))?;
+    if proof.get("httpSignature").is_none() {
+        return fail(
+            "agentProof.httpSignature is required: the delegating agent signs the request",
+        );
+    }
+    let mut out = mandate_fields(&body)?;
+    out.insert("agentProof".into(), proof);
+    out.insert(
+        "idempotencyKey".into(),
+        Value::String(key(body.get("idempotencyKey"))?),
+    );
+    Ok(Value::Object(out))
+}
+
+/// Without money limits a mandate cannot carry rules that work with amounts.
+const NO_MONEY_LIMITS: &str = "limits.perTransactionMax, limits.totalMax and limits.currency are required unless actions lists only catalog actions that carry no amount (a no-money mandate)";
+
+/// True for a non-empty `actions` list whose every code is in
+/// [`IDENTITY_AGENT_ACTIONS`](super::values::IDENTITY_AGENT_ACTIONS) (no
+/// `custom:` or unknown code).
+fn only_catalog_actions(actions: Option<&Value>) -> bool {
+    actions.and_then(Value::as_array).is_some_and(|list| {
+        !list.is_empty()
+            && list.iter().all(|action| {
+                action
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .is_some_and(|code| super::values::IDENTITY_AGENT_ACTIONS.contains(&code))
+            })
+    })
+}
+
+/// A no-money mandate cannot carry `confirmationAbove` or
+/// `velocity[].maxAmount` (the server refuses them).
+fn no_money_rules(out: &Map<String, Value>) -> Result<()> {
+    if out.contains_key("confirmationAbove") {
+        return fail(
+            "confirmationAbove needs the money limits (limits.perTransactionMax, totalMax, currency)",
+        );
+    }
+    let velocity_amount = out
+        .get("velocity")
+        .and_then(Value::as_array)
+        .is_some_and(|rules| rules.iter().any(|rule| rule.get("maxAmount").is_some()));
+    if velocity_amount {
+        return fail(
+            "velocity[].maxAmount needs the money limits (limits.perTransactionMax, totalMax, currency)",
+        );
+    }
+    Ok(())
+}
+
+/// `limits`: the three money fields together (none of them only for catalog
+/// actions alone), `maxCount` when given; `None` when nothing is sent.
+fn mandate_limits(value: Option<&Value>, only_catalog: bool) -> Result<Option<Value>> {
+    if value.is_none_or(Value::is_null) {
+        return if only_catalog {
+            Ok(None)
+        } else {
+            fail(NO_MONEY_LIMITS)
+        };
+    }
+    let limits = closed(
+        value,
+        &["perTransactionMax", "totalMax", "currency", "maxCount"],
+        "limits must be a JSON object",
+        "limits does not accept this field (perTransactionMax, totalMax, currency, maxCount)",
+    )?;
+    let money = ["perTransactionMax", "totalMax", "currency"]
+        .iter()
+        .any(|field| given(limits.get(*field)));
+    let mut out_limits = Map::new();
+    if !money && !only_catalog {
+        return fail(NO_MONEY_LIMITS);
+    }
+    if money {
+        let per_transaction = amount(
+            limits.get("perTransactionMax"),
+            "limits.perTransactionMax must be a canonical string in minor units (\"50000\" = 500.00)",
+        )?;
+        let total = amount(
+            limits.get("totalMax"),
+            "limits.totalMax must be a canonical string in minor units (\"200000\" = 2000.00)",
+        )?;
+        let exceeds = crate::money::parse_minor(&per_transaction, true, false)?
+            > crate::money::parse_minor(&total, true, false)?;
+        if exceeds {
+            return fail("limits.perTransactionMax cannot exceed limits.totalMax");
+        }
+        out_limits.insert("perTransactionMax".into(), Value::String(per_transaction));
+        out_limits.insert("totalMax".into(), Value::String(total));
+        out_limits.insert(
+            "currency".into(),
+            Value::String(required_text(
+                limits.get("currency"),
+                3,
+                currency_code,
+                "limits.currency is required",
+                "limits.currency must be a three-letter upper-case ISO 4217 code",
+            )?),
+        );
+    }
+    if let Some(count) = limits.get("maxCount") {
+        match count.as_i64() {
+            Some(n) if (1..=MAX_COUNT).contains(&n) => {
+                out_limits.insert("maxCount".into(), Value::from(n));
+            }
+            _ => return fail("limits.maxCount must be an integer from 1 to 1000000"),
+        }
+    }
+    Ok((!out_limits.is_empty()).then_some(Value::Object(out_limits)))
+}
+
+/// `delegation: {allowed, maxDepth?}`: `maxDepth` 1-3 with `allowed: true`,
+/// none with `allowed: false`.
+fn delegation(value: &Value) -> Result<Value> {
+    let delegation = closed(
+        Some(value),
+        super::values::IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS,
+        "delegation must be a JSON object",
+        "delegation does not accept this field (allowed, maxDepth)",
+    )?;
+    let Some(allowed) = boolean(
+        delegation.get("allowed"),
+        "delegation.allowed must be a boolean",
+    )?
+    else {
+        return fail("delegation.allowed is required");
+    };
+    let mut out = Map::new();
+    out.insert("allowed".into(), Value::Bool(allowed));
+    let depth = integer(
+        delegation.get("maxDepth"),
+        i64::from(super::values::IDENTITY_AGENT_DELEGATION_MIN_DEPTH),
+        i64::from(super::values::IDENTITY_AGENT_DELEGATION_MAX_DEPTH),
+        "delegation.maxDepth must be an integer from 1 to 3",
+    )?;
+    match (allowed, depth) {
+        (true, Some(depth)) => {
+            out.insert("maxDepth".into(), Value::from(depth));
+        }
+        (true, None) => {
+            return fail("delegation.maxDepth is required when delegation.allowed is true");
+        }
+        (false, Some(_)) => {
+            return fail("delegation.maxDepth is accepted only when delegation.allowed is true");
+        }
+        (false, None) => {}
+    }
+    Ok(Value::Object(out))
+}
+
+/// The mandate fields shared by a create and a delegation body.
+fn mandate_fields(body: &Map<String, Value>) -> Result<Map<String, Value>> {
     let out_subject = subject(body.get("subject"))?;
 
     let agent = closed(
         body.get("agent"),
         &["issuerId", "actorId"],
         "agent must be a JSON object",
-        "agent does not accept this field (issuerId, actorId)",
+        "agent does not accept this field (issuerId)",
     )?;
+    if agent.contains_key("actorId") {
+        return fail(
+            "agent.actorId is not supported: a mandate is granted to the publisher's agent (agent.issuerId)",
+        );
+    }
     let mut out_agent = Map::new();
     out_agent.insert(
         "issuerId".into(),
@@ -759,60 +1179,18 @@ pub(crate) fn create_mandate_body(request: &Value) -> Result<Value> {
             "agent.issuerId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)",
         )?),
     );
-    if let Some(actor) = text(
-        agent.get("actorId"),
-        128,
-        agent_id,
-        "agent.actorId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)",
-    )? {
-        out_agent.insert("actorId".into(), Value::String(actor));
-    }
 
-    let limits = closed(
+    let out_limits = mandate_limits(
         body.get("limits"),
-        &["perTransactionMax", "totalMax", "currency", "maxCount"],
-        "limits must be a JSON object",
-        "limits does not accept this field (perTransactionMax, totalMax, currency, maxCount)",
+        only_catalog_actions(body.get("actions")),
     )?;
-    let per_transaction = amount(
-        limits.get("perTransactionMax"),
-        "limits.perTransactionMax must be a canonical string in minor units (\"50000\" = 500.00)",
-    )?;
-    let total = amount(
-        limits.get("totalMax"),
-        "limits.totalMax must be a canonical string in minor units (\"200000\" = 2000.00)",
-    )?;
-    let exceeds = crate::money::parse_minor(&per_transaction, true, false)?
-        > crate::money::parse_minor(&total, true, false)?;
-    if exceeds {
-        return fail("limits.perTransactionMax cannot exceed limits.totalMax");
-    }
-    let mut out_limits = Map::new();
-    out_limits.insert("perTransactionMax".into(), Value::String(per_transaction));
-    out_limits.insert("totalMax".into(), Value::String(total));
-    out_limits.insert(
-        "currency".into(),
-        Value::String(required_text(
-            limits.get("currency"),
-            3,
-            currency_code,
-            "limits.currency is required",
-            "limits.currency must be a three-letter upper-case ISO 4217 code",
-        )?),
-    );
-    if let Some(count) = limits.get("maxCount") {
-        match count.as_i64() {
-            Some(n) if (1..=MAX_COUNT).contains(&n) => {
-                out_limits.insert("maxCount".into(), Value::from(n));
-            }
-            _ => return fail("limits.maxCount must be an integer from 1 to 1000000"),
-        }
-    }
 
     let mut out = Map::new();
     out.insert("subject".into(), out_subject);
     out.insert("agent".into(), Value::Object(out_agent));
-    out.insert("limits".into(), Value::Object(out_limits));
+    if let Some(limits) = out_limits {
+        out.insert("limits".into(), limits);
+    }
     if let Some(value) = body.get("scope") {
         out.insert("scope".into(), scope(value)?);
     }
@@ -856,10 +1234,40 @@ pub(crate) fn create_mandate_body(request: &Value) -> Result<Value> {
             )?),
         );
     }
-    if let Some(value) = body.get("confirmation") {
-        out.insert("confirmation".into(), confirmation(value)?);
+    if let Some(value) = body.get("integrity") {
+        out.insert("integrity".into(), integrity(value)?);
     }
-    Ok(Value::Object(out))
+    if let Some(value) = body.get("delegation") {
+        out.insert("delegation".into(), delegation(value)?);
+    }
+    let has_money = out
+        .get("limits")
+        .is_some_and(|limits| limits.get("perTransactionMax").is_some());
+    if !has_money {
+        no_money_rules(&out)?;
+    }
+    Ok(out)
+}
+
+/// `integrity: {requireBodyBound}`, the flag required and boolean.
+fn integrity(value: &Value) -> Result<Value> {
+    let integrity = closed(
+        Some(value),
+        super::values::IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS,
+        "integrity must be a JSON object",
+        "integrity does not accept this field (requireBodyBound)",
+    )?;
+    match boolean(
+        integrity.get("requireBodyBound"),
+        "integrity.requireBodyBound must be a boolean",
+    )? {
+        Some(flag) => {
+            let mut out = Map::new();
+            out.insert("requireBodyBound".into(), Value::Bool(flag));
+            Ok(Value::Object(out))
+        }
+        None => fail("integrity.requireBodyBound is required"),
+    }
 }
 
 /// Body of `POST /api/v1/identity/agent-mandates/confirmation-challenges`:
@@ -1116,8 +1524,8 @@ pub(crate) fn reservation_list_query(filters: &Value) -> Result<Value> {
 }
 
 /// Filters of `agents().list_verifications`: `limit` (1-100), `cursor`,
-/// `classification`, `mandateId`, `action`, `recommendation`, `createdFrom`,
-/// `createdTo` (RFC 3339 date-times).
+/// `classification`, `mandateId`, `action`, `recommendation`, `sessionId`,
+/// `createdFrom`, `createdTo` (RFC 3339 date-times).
 pub(crate) fn verification_list_query(filters: &Value) -> Result<Value> {
     let empty = Value::Object(Map::new());
     let filters = if filters.is_null() { &empty } else { filters };
@@ -1130,11 +1538,12 @@ pub(crate) fn verification_list_query(filters: &Value) -> Result<Value> {
             "mandateId",
             "action",
             "recommendation",
+            "sessionId",
             "createdFrom",
             "createdTo",
         ],
         "agents.listVerifications filters must be a JSON object",
-        "agents.listVerifications filters do not accept this field (limit, cursor, classification, mandateId, action, recommendation, createdFrom, createdTo)",
+        "agents.listVerifications filters do not accept this field (limit, cursor, classification, mandateId, action, recommendation, sessionId, createdFrom, createdTo)",
     )?;
     let mut out = Map::new();
     page(&query, &mut out)?;
@@ -1164,6 +1573,9 @@ pub(crate) fn verification_list_query(filters: &Value) -> Result<Value> {
             "recommendation must be one of allow, deny, require_confirmation",
         )?;
         out.insert("recommendation".into(), Value::String(recommendation));
+    }
+    if let Some(session) = text(query.get("sessionId"), 36, uuid, "sessionId must be a UUID")? {
+        out.insert("sessionId".into(), Value::String(session));
     }
     let instants: [(&str, &'static str); 2] = [
         (
@@ -1208,9 +1620,15 @@ fn actions(value: &Value) -> Result<Value> {
     for entry in list {
         let action = closed(
             Some(entry),
-            &["code", "attributes", "limits", "requiresConfirmation"],
+            &[
+                "code",
+                "attributes",
+                "limits",
+                "requiresConfirmation",
+                "requireBodyBound",
+            ],
             "actions[] must be JSON objects",
-            "actions[] does not accept this field (code, attributes, limits, requiresConfirmation)",
+            "actions[] does not accept this field (code, attributes, limits, requiresConfirmation, requireBodyBound)",
         )?;
         let code = required_text(
             action.get("code"),
@@ -1236,6 +1654,12 @@ fn actions(value: &Value) -> Result<Value> {
             "actions[].requiresConfirmation must be a boolean",
         )? {
             rule.insert("requiresConfirmation".into(), Value::Bool(flag));
+        }
+        if let Some(flag) = boolean(
+            action.get("requireBodyBound"),
+            "actions[].requireBodyBound must be a boolean",
+        )? {
+            rule.insert("requireBodyBound".into(), Value::Bool(flag));
         }
         out.push(Value::Object(rule));
     }
@@ -1463,15 +1887,19 @@ fn velocity(value: &Value) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
+/// A commit binding field: name, most characters, format check, message.
+type BindingField = (&'static str, usize, fn(&str) -> bool, &'static str);
+
 /// Body of `POST /api/v1/identity/agents/reservations/{reservationId}/commit`:
-/// `{amount?, argumentsDigest?, idempotencyKey}`; the amount and digest as
-/// the hold was made.
+/// `{amount?, argumentsDigest?, idempotencyKey, confirmation?, currency?,
+/// action?, recipientRef?, agentKeyId?}`; the amount and digest as the hold
+/// was made, the binding fields compared with the hold only when given.
 pub(crate) fn commit_body(request: &Value) -> Result<Value> {
     let body = closed(
         Some(request),
         super::values::IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS,
         "agents.commitReservation request must be a JSON object",
-        "agents.commitReservation request does not accept this field (amount, argumentsDigest, idempotencyKey, confirmation)",
+        "agents.commitReservation request does not accept this field (amount, argumentsDigest, idempotencyKey, confirmation, currency, action, recipientRef, agentKeyId)",
     )?;
     let mut out = Map::new();
     if given(body.get("amount")) {
@@ -1498,8 +1926,123 @@ pub(crate) fn commit_body(request: &Value) -> Result<Value> {
     if let Some(value) = body.get("confirmation") {
         out.insert("confirmation".into(), confirmation(value)?);
     }
+    let bindings: [BindingField; 4] = [
+        (
+            "currency",
+            3,
+            currency_code,
+            "currency must be a three-letter upper-case ISO 4217 code",
+        ),
+        (
+            "action",
+            128,
+            is_identity_agent_action_code,
+            "action has an invalid format (<family>.<type> or custom:<name>)",
+        ),
+        (
+            "recipientRef",
+            MAX_REFERENCE,
+            reference,
+            "recipientRef has an invalid format (1-256 characters, no surrounding spaces)",
+        ),
+        (
+            "agentKeyId",
+            128,
+            agent_key_id,
+            "agentKeyId has an invalid format (1-128 printable ASCII characters, no spaces)",
+        ),
+    ];
+    for (field, max, check, message) in bindings {
+        if let Some(value) = text(body.get(field), max, check, message)? {
+            out.insert(field.into(), Value::String(value));
+        }
+    }
     Ok(Value::Object(out))
 }
+
+/// Body of `POST /api/v1/identity/agents/reservations/{reservationId}/confirmation-challenge`:
+/// nothing, or `{recipientDisplay}` checked as the Node SDK does: at most
+/// 128 UTF-16 code units as given and at least one after trimming; the
+/// trimmed text has no control or line-separator characters and at most 6
+/// decimal digits. The value is sent as given (the server trims it);
+/// messages never carry it.
+pub(crate) fn reservation_challenge_body(request: &Value) -> Result<Value> {
+    if request.is_null() {
+        return Ok(Value::Object(Map::new()));
+    }
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS,
+        "agents.createReservationConfirmationChallenge request must be a JSON object",
+        "agents.createReservationConfirmationChallenge request does not accept this field (recipientDisplay)",
+    )?;
+    let mut out = Map::new();
+    let Some(value) = body.get("recipientDisplay") else {
+        return Ok(Value::Object(out));
+    };
+    let Value::String(raw) = value else {
+        return fail("recipientDisplay must be a string");
+    };
+    let display = raw.trim_matches(js_whitespace);
+    if display.is_empty() || raw.encode_utf16().count() > MAX_RECIPIENT_DISPLAY {
+        return fail("recipientDisplay must be 1 to 128 characters");
+    }
+    if display.chars().any(|c| {
+        c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c) || matches!(c, '\u{2028}' | '\u{2029}')
+    }) {
+        return fail("recipientDisplay has an invalid format");
+    }
+    if display.chars().filter(|c| decimal_digit(*c)).count() > MAX_RECIPIENT_DISPLAY_DIGITS {
+        return fail("recipientDisplay must be masked: at most 6 digits");
+    }
+    out.insert("recipientDisplay".into(), raw.clone().into());
+    Ok(Value::Object(out))
+}
+
+/// JavaScript's `String.prototype.trim` set: WhiteSpace (with U+FEFF) and
+/// LineTerminator.
+fn js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+/// A digit for the "at most 6 digits" rule. Rust's standard library has no
+/// general-category Nd test, so the rule is: a char that is numeric and a
+/// base-10 digit (`is_numeric() && to_digit(10).is_some()`, which is exactly
+/// `is_ascii_digit()`: where it cannot disagree with the server), or a char
+/// inside a block of the Nd table below (Unicode 16; the server's Node may
+/// know fewer scripts, so for the newest ones this side refuses rather than
+/// accepts).
+fn decimal_digit(c: char) -> bool {
+    if c.is_ascii_digit() {
+        return true;
+    }
+    let point = u32::from(c);
+    ND_ZEROS
+        .iter()
+        .any(|zero| (*zero..=*zero + 9).contains(&point))
+}
+
+/// The first code point (digit zero) of every block of ten decimal digits
+/// (Unicode general category Nd) above ASCII.
+const ND_ZEROS: &[u32] = &[
+    0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66,
+    0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,
+    0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    0x104A0, 0x10D30, 0x10D40, 0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0,
+    0x11650, 0x116C0, 0x116D0, 0x116DA, 0x11730, 0x118E0, 0x11950, 0x11BF0, 0x11C50, 0x11D50,
+    0x11DA0, 0x11F50, 0x16130, 0x16A60, 0x16AC0, 0x16B50, 0x16D70, 0x1CCF0, 0x1D7CE, 0x1D7D8,
+    0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E5F1, 0x1E950, 0x1FBF0,
+];
 
 /// Body of `POST /api/v1/identity/agents/reservations/{reservationId}/confirm`:
 /// `{confirmation, idempotencyKey}`, both required.
@@ -1555,9 +2098,9 @@ pub(crate) fn mandate_list_query(filters: &Value) -> Result<Value> {
     let filters = if filters.is_null() { &empty } else { filters };
     let query = closed(
         Some(filters),
-        &["limit", "cursor", "status"],
+        &["limit", "cursor", "status", "parentMandateId"],
         "agentMandates.list filters must be a JSON object",
-        "agentMandates.list filters do not accept this field (limit, cursor, status)",
+        "agentMandates.list filters do not accept this field (limit, cursor, status, parentMandateId)",
     )?;
     let mut out = Map::new();
     if let Some(limit) = query.get("limit") {
@@ -1584,7 +2127,307 @@ pub(crate) fn mandate_list_query(filters: &Value) -> Result<Value> {
         )?;
         out.insert("status".into(), Value::String(status));
     }
+    if given(query.get("parentMandateId")) {
+        let Some(parent) = query.get("parentMandateId").and_then(Value::as_str) else {
+            return fail("parentMandateId must be a UUID");
+        };
+        out.insert(
+            "parentMandateId".into(),
+            Value::String(checked_uuid(parent, "parentMandateId must be a UUID")?),
+        );
+    }
     Ok(Value::Object(out))
+}
+
+/// Body of `agent_mandates().search`: `subjectRef` (required, checked like
+/// `revoke_all`), `status?`, `issuerId?`, `limit?` (1-100), `cursor?`. The
+/// error never contains the customer id.
+pub(crate) fn mandate_search_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_MANDATE_SEARCH_FIELDS,
+        "agentMandates.search request must be a JSON object",
+        "agentMandates.search request does not accept this field (subjectRef, status, issuerId, limit, cursor)",
+    )?;
+    let mut out = Map::new();
+    let Some(subject) = text(
+        body.get("subjectRef"),
+        MAX_REFERENCE,
+        reference,
+        "subjectRef must be 1-256 characters without leading or trailing whitespace",
+    )?
+    else {
+        return fail("subjectRef is required");
+    };
+    out.insert("subjectRef".into(), Value::String(subject));
+    if given(body.get("status")) {
+        let status = one_of(
+            body.get("status"),
+            IDENTITY_AGENT_MANDATE_STATUSES,
+            "status must be one of active, revoked, exhausted, expired",
+        )?;
+        out.insert("status".into(), Value::String(status));
+    }
+    if let Some(issuer) = text(
+        body.get("issuerId"),
+        128,
+        agent_id,
+        "issuerId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)",
+    )? {
+        out.insert("issuerId".into(), Value::String(issuer));
+    }
+    page(&body, &mut out)?;
+    Ok(Value::Object(out))
+}
+
+/// Body of `agent_mandates().revoke_all`: exactly one of `subjectRef` and
+/// `issuerId`, `reason?` (at most 256 characters).
+pub(crate) fn revoke_all_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_REVOKE_ALL_FIELDS,
+        "agentMandates.revokeAll request must be a JSON object",
+        "agentMandates.revokeAll request does not accept this field (subjectRef, issuerId, reason)",
+    )?;
+    if given(body.get("subjectRef")) == given(body.get("issuerId")) {
+        return fail("exactly one of subjectRef and issuerId is required");
+    }
+    let mut out = Map::new();
+    if let Some(subject) = text(
+        body.get("subjectRef"),
+        MAX_REFERENCE,
+        reference,
+        "subjectRef must be 1-256 characters without leading or trailing whitespace",
+    )? {
+        out.insert("subjectRef".into(), Value::String(subject));
+    }
+    if let Some(issuer) = text(
+        body.get("issuerId"),
+        128,
+        agent_id,
+        "issuerId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)",
+    )? {
+        out.insert("issuerId".into(), Value::String(issuer));
+    }
+    if let Some(reason) = text(
+        body.get("reason"),
+        MAX_REASON,
+        any,
+        "reason must be a string of at most 256 characters",
+    )? {
+        out.insert("reason".into(), Value::String(reason));
+    }
+    Ok(Value::Object(out))
+}
+
+/// Body of `agents().set_emergency_stop`: `{suspended, reason?}`; a
+/// `reason` (not blank, at most 256 characters) is required to turn it on.
+pub(crate) fn emergency_stop_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_EMERGENCY_STOP_FIELDS,
+        "agents.setEmergencyStop request must be a JSON object",
+        "agents.setEmergencyStop request does not accept this field (suspended, reason)",
+    )?;
+    let Some(suspended) = boolean(body.get("suspended"), "suspended must be a boolean")? else {
+        return fail("suspended is required (a boolean)");
+    };
+    let reason = text(
+        body.get("reason"),
+        MAX_REASON,
+        any,
+        "reason must be a string of at most 256 characters",
+    )?;
+    // A blank reason is dropped when turning the stop off (the server
+    // normalises it) and refused when turning it on.
+    let reason = reason.filter(|text| !text.trim_matches(js_whitespace).is_empty());
+    if suspended && reason.is_none() {
+        return fail("reason is required when suspended is true");
+    }
+    let mut out = Map::new();
+    out.insert("suspended".into(), Value::Bool(suspended));
+    if let Some(reason) = reason {
+        out.insert("reason".into(), Value::String(reason));
+    }
+    Ok(Value::Object(out))
+}
+
+/// An agent publisher (issuer) id (1-128 of `A-Z a-z 0-9 . _ : / @ -`);
+/// sent percent-encoded in the path.
+pub(crate) fn issuer_id(value: &str) -> Result<String> {
+    let value = value.trim();
+    if agent_id(value) {
+        Ok(value.to_owned())
+    } else {
+        fail("issuerId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)")
+    }
+}
+
+/// Query of `agents().get_issuer_history_with`: `{keyId?}`.
+pub(crate) fn issuer_history_query(options: &Value) -> Result<Value> {
+    let empty = Value::Object(Map::new());
+    let options = if options.is_null() { &empty } else { options };
+    let query = closed(
+        Some(options),
+        &["keyId"],
+        "agents.getIssuerHistory options must be a JSON object",
+        "agents.getIssuerHistory options do not accept this field (keyId)",
+    )?;
+    let mut out = Map::new();
+    if let Some(key) = text(
+        query.get("keyId"),
+        128,
+        agent_id,
+        "keyId has an invalid format (1-128 of A-Z a-z 0-9 . _ : / @ -)",
+    )? {
+        out.insert("keyId".into(), Value::String(key));
+    }
+    Ok(Value::Object(out))
+}
+
+/// A publisher directory entry id (trimmed): lowercase letters, digits,
+/// `.`, `_` and `-`, at most 64, starting with a letter or digit.
+pub(crate) fn directory_id(value: &str) -> Result<String> {
+    let value = value.trim();
+    let valid = value
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && value.len() <= 64
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        });
+    if valid {
+        Ok(value.to_owned())
+    } else {
+        fail("directoryId has an invalid format")
+    }
+}
+
+/// A domain record id: the UUID of `domain.id` (trimmed).
+pub(crate) fn domain_id(value: &str) -> Result<String> {
+    checked_uuid(value, "domainId must be a UUID")
+}
+
+/// Body of `agents().add_endpoint_domain`: `{domain}`, sent as given once it
+/// passes the server's rules ([`endpoint_domain_rejection`]).
+pub(crate) fn endpoint_domain_body(request: &Value) -> Result<Value> {
+    let body = closed(
+        Some(request),
+        super::values::IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS,
+        "agents.addEndpointDomain request must be a JSON object",
+        "agents.addEndpointDomain request does not accept this field (domain)",
+    )?;
+    let raw = match body.get("domain") {
+        None => "",
+        Some(Value::String(text)) => text.as_str(),
+        Some(_) => return fail("domain must be a string"),
+    };
+    if let Some(reason) = endpoint_domain_rejection(raw) {
+        return fail(endpoint_domain_message(reason));
+    }
+    let mut out = Map::new();
+    out.insert("domain".into(), Value::String(raw.to_owned()));
+    Ok(Value::Object(out))
+}
+
+/// The message of a refused domain (it names the reason, never the value).
+fn endpoint_domain_message(reason: &str) -> &'static str {
+    match reason {
+        "required" => "domain is required",
+        "too_long" => "domain is not a valid agent endpoint domain (too_long)",
+        "scheme_not_allowed" => "domain is not a valid agent endpoint domain (scheme_not_allowed)",
+        "path_not_allowed" => "domain is not a valid agent endpoint domain (path_not_allowed)",
+        "wildcard_not_allowed" => {
+            "domain is not a valid agent endpoint domain (wildcard_not_allowed)"
+        }
+        "userinfo_not_allowed" => {
+            "domain is not a valid agent endpoint domain (userinfo_not_allowed)"
+        }
+        "whitespace_not_allowed" => {
+            "domain is not a valid agent endpoint domain (whitespace_not_allowed)"
+        }
+        "ip_literal_not_allowed" => {
+            "domain is not a valid agent endpoint domain (ip_literal_not_allowed)"
+        }
+        "invalid_port" => "domain is not a valid agent endpoint domain (invalid_port)",
+        _ => "domain is not a valid agent endpoint domain (invalid_hostname)",
+    }
+}
+
+/// The server's `parseAgentEndpointDomain`: the rejection reason
+/// ([`IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS`](super::values::IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS)),
+/// or `None` for a valid domain. A host with an optional port, lower-cased;
+/// no scheme, path, wildcard, user info, whitespace or IP address; at least
+/// two labels of 1-63 `[a-z0-9-]` (no leading or trailing hyphen), at most
+/// 253 characters, the last label not all digits.
+pub(crate) fn endpoint_domain_rejection(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim_matches(js_whitespace);
+    if trimmed.is_empty() {
+        return Some("required");
+    }
+    if raw.encode_utf16().count() > MAX_AUDIENCE {
+        return Some("too_long");
+    }
+    let lowered = trimmed.to_lowercase();
+    let mut value = lowered.as_str();
+    if value.contains("://") {
+        return Some("scheme_not_allowed");
+    }
+    if value.chars().any(|c| js_whitespace(c) || c.is_whitespace()) {
+        return Some("whitespace_not_allowed");
+    }
+    if value.contains('*') {
+        return Some("wildcard_not_allowed");
+    }
+    if value.contains('@') {
+        return Some("userinfo_not_allowed");
+    }
+    if value.contains(['/', '?', '#']) {
+        return Some("path_not_allowed");
+    }
+    if value.starts_with('[') {
+        return Some("ip_literal_not_allowed");
+    }
+    if let Some((host, port)) = value.rsplit_once(':') {
+        let valid_port = (1..=5).contains(&port.len())
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && !port.starts_with('0')
+            && port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n));
+        if !valid_port {
+            return Some("invalid_port");
+        }
+        if host.contains(':') {
+            return Some("ip_literal_not_allowed");
+        }
+        value = host;
+    }
+    let value = value.strip_suffix('.').unwrap_or(value);
+    if value.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Some("ip_literal_not_allowed");
+    }
+    let labels: Vec<&str> = value.split('.').collect();
+    let label_ok = |label: &&str| {
+        let bytes = label.as_bytes();
+        (1..=63).contains(&bytes.len())
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+            && bytes.first() != Some(&b'-')
+            && bytes.last() != Some(&b'-')
+    };
+    let last_all_digits = labels
+        .last()
+        .is_some_and(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()));
+    if value.is_empty()
+        || value.len() > 253
+        || labels.len() < 2
+        || last_all_digits
+        || !labels.iter().all(label_ok)
+    {
+        return Some("invalid_hostname");
+    }
+    None
 }
 
 /// Body of `agent_mandates().revoke`: `{reason?}` (at most 256 characters).

@@ -472,6 +472,7 @@ operations! { client, a;
     "identity.agentMandates.create" => identity / agent_mandates.create(&a.body);
     "identity.agentMandates.get" => identity / agent_mandates.get("m");
     "identity.agentMandates.list" => identity / agent_mandates.list(&a.body);
+    "identity.agentMandates.search" => identity / agent_mandates.search(&a.body);
     "identity.agentMandates.revoke" => identity / agent_mandates.revoke("m", None);
     "identity.agentMandates.createConfirmationChallenge" => identity / agent_mandates.create_confirmation_challenge(&a.body);
     "identity.agentMandates.listReservations" => identity / agent_mandates.list_reservations("m", &a.body);
@@ -479,9 +480,27 @@ operations! { client, a;
     "identity.agents.listVerifications" => identity / agents.list_verifications(&a.body);
     "identity.agents.getVerification" => identity / agents.get_verification("v");
     "identity.agents.getPolicy" => identity / agents.get_policy();
+    "identity.agents.getReservationReceipt" => identity / agents.get_reservation_receipt("r");
+    "identity.agents.openSession" => identity / agents.open_session(&a.body);
+    "identity.agents.introspectSession" => identity / agents.introspect_session(&a.body);
+    "identity.agents.refreshSession" => identity / agents.refresh_session("s", &a.body);
+    "identity.agents.endSession" => identity / agents.end_session("s", &a.body);
+    "identity.agentMandates.listSessions" => identity / agent_mandates.list_sessions("m", &a.body);
     "identity.agentConfirmationKeys.register" => identity / agent_confirmation_keys.register(&a.body);
     "identity.agentConfirmationKeys.list" => identity / agent_confirmation_keys.list(&a.body);
     "identity.agentConfirmationKeys.revoke" => identity / agent_confirmation_keys.revoke("k");
+    "identity.agentMandates.revokeAll" => identity / agent_mandates.revoke_all(&a.body);
+    "identity.agentMandates.createDelegation" => identity / agent_mandates.create_delegation("m", &a.body);
+    "identity.agentMandates.getChain" => identity / agent_mandates.get_chain("m");
+    "identity.agents.getEmergencyStop" => identity / agents.get_emergency_stop();
+    "identity.agents.setEmergencyStop" => identity / agents.set_emergency_stop(&a.body);
+    "identity.agents.getIssuerHistory" => identity / agents.get_issuer_history("i");
+    "identity.agents.listEndpointDomains" => identity / agents.list_endpoint_domains();
+    "identity.agents.addEndpointDomain" => identity / agents.add_endpoint_domain(&a.body);
+    "identity.agents.removeEndpointDomain" => identity / agents.remove_endpoint_domain("d");
+    "identity.agents.listPublisherDirectory" => identity / agents.list_publisher_directory();
+    "identity.agents.enablePublisherDirectoryEntry" => identity / agents.enable_publisher_directory_entry("d");
+    "identity.agents.disablePublisherDirectoryEntry" => identity / agents.disable_publisher_directory_entry("d");
     "marketplace.createCheckoutIntent" => marketplace.create_checkout_intent(&a.body, &a.body, None, "k");
     "marketplace.chargeMarketplaceCard" => marketplace.charge_marketplace_card(&a.body, false, "k");
     "marketplace.chargeMarketplaceCard2d" => marketplace.charge_marketplace_card2d(&a.body, &a.body, None, "k");
@@ -1328,6 +1347,31 @@ fn value_lists_match_the_catalog() {
         ),
         (
             "identity",
+            "IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS",
+            IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS",
+            IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_ACTION_FIELDS",
+            IDENTITY_AGENT_MANDATE_ACTION_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_CONTEXT_FIELDS",
+            IDENTITY_AGENT_CONFIRMATION_CONTEXT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_CONFIRMATION_STATEMENT_FIELDS",
+            IDENTITY_AGENT_CONFIRMATION_STATEMENT_FIELDS,
+        ),
+        (
+            "identity",
             "IDENTITY_AGENT_ACTION_FAMILIES",
             IDENTITY_AGENT_ACTION_FAMILIES,
         ),
@@ -1379,6 +1423,56 @@ fn value_lists_match_the_catalog() {
         ),
         (
             "identity",
+            "IDENTITY_AGENT_SESSION_OPEN_FIELDS",
+            lunixi::IDENTITY_AGENT_SESSION_OPEN_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS",
+            lunixi::IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS",
+            lunixi::IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_REFRESH_FIELDS",
+            lunixi::IDENTITY_AGENT_SESSION_REFRESH_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_END_FIELDS",
+            lunixi::IDENTITY_AGENT_SESSION_END_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_STATUSES",
+            lunixi::IDENTITY_AGENT_SESSION_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_LOOKUP_STATUSES",
+            lunixi::IDENTITY_AGENT_SESSION_LOOKUP_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_END_REASONS",
+            lunixi::IDENTITY_AGENT_SESSION_END_REASONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS",
+            lunixi::IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_SESSION_BINDINGS",
+            lunixi::IDENTITY_AGENT_SESSION_BINDINGS,
+        ),
+        (
+            "identity",
             "IDENTITY_AGENT_RECOMMENDATION_DECISIONS",
             IDENTITY_AGENT_RECOMMENDATION_DECISIONS,
         ),
@@ -1416,6 +1510,111 @@ fn value_lists_match_the_catalog() {
             "identity",
             "IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES",
             IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_VERIFY_INCLUDE_VALUES",
+            lunixi::IDENTITY_AGENT_VERIFY_INCLUDE_VALUES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_TRUST_PUBLISHER_STATES",
+            lunixi::IDENTITY_AGENT_TRUST_PUBLISHER_STATES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_REVOKE_ALL_FIELDS",
+            lunixi::IDENTITY_AGENT_REVOKE_ALL_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_SEARCH_FIELDS",
+            lunixi::IDENTITY_AGENT_MANDATE_SEARCH_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_REVOKE_ALL_SELECTORS",
+            lunixi::IDENTITY_AGENT_REVOKE_ALL_SELECTORS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS",
+            lunixi::IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_DELEGATION_CREATE_FIELDS",
+            lunixi::IDENTITY_AGENT_DELEGATION_CREATE_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_DELEGATION_REFUSAL_REASONS",
+            lunixi::IDENTITY_AGENT_DELEGATION_REFUSAL_REASONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_EMERGENCY_STOP_FIELDS",
+            lunixi::IDENTITY_AGENT_EMERGENCY_STOP_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS",
+            lunixi::IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS",
+            lunixi::IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_PUBLISHER_DIRECTORY_STATUSES",
+            lunixi::IDENTITY_AGENT_PUBLISHER_DIRECTORY_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_RESERVATION_RELEASE_REASONS",
+            lunixi::IDENTITY_AGENT_RESERVATION_RELEASE_REASONS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_TRUST_FIELDS",
+            lunixi::IDENTITY_AGENT_TRUST_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_TRUST_SESSION_STATUSES",
+            lunixi::IDENTITY_AGENT_TRUST_SESSION_STATUSES,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_HISTORY_FIELDS",
+            lunixi::IDENTITY_AGENT_HISTORY_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_ISSUER_HISTORY_FIELDS",
+            lunixi::IDENTITY_AGENT_ISSUER_HISTORY_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_LIMITS_FIELDS",
+            lunixi::IDENTITY_AGENT_MANDATE_LIMITS_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_MANDATE_CHAIN_LINK_FIELDS",
+            lunixi::IDENTITY_AGENT_MANDATE_CHAIN_LINK_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_REVOKE_ALL_RESULT_FIELDS",
+            lunixi::IDENTITY_AGENT_REVOKE_ALL_RESULT_FIELDS,
+        ),
+        (
+            "identity",
+            "IDENTITY_AGENT_PUBLISHER_DIRECTORY_ENTRY_FIELDS",
+            lunixi::IDENTITY_AGENT_PUBLISHER_DIRECTORY_ENTRY_FIELDS,
         ),
         (
             "marketplace",

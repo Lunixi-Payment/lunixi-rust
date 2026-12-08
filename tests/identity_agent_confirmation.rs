@@ -159,7 +159,11 @@ fn new_route_rows_and_value_sets() {
             "amount",
             "argumentsDigest",
             "idempotencyKey",
-            "confirmation"
+            "confirmation",
+            "currency",
+            "action",
+            "recipientRef",
+            "agentKeyId",
         ]
     );
     assert!(
@@ -188,12 +192,12 @@ fn new_route_rows_and_value_sets() {
         ["sha-256", "sha-512"]
     );
     assert_eq!(IDENTITY_AGENT_CONFIRMATION_REASON_CODES.len(), 17);
-    assert_eq!(IDENTITY_AGENT_RECOMMENDATION_REASON_CODES.len(), 5);
+    assert_eq!(IDENTITY_AGENT_RECOMMENDATION_REASON_CODES.len(), 9);
     assert_eq!(IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES.len(), 7);
     assert!(IDENTITY_AGENT_RESERVATION_OUTCOMES.contains(&"confirmation_required"));
     assert!(IDENTITY_AGENT_RESERVATION_OUTCOMES.contains(&"confirmation_invalid"));
     assert!(IDENTITY_AGENT_MANDATE_REASON_CODES.contains(&"confirmation_required"));
-    assert_eq!(identity_agent_error_code::ALL.len(), 28);
+    assert_eq!(identity_agent_error_code::ALL.len(), 49);
 }
 
 fn key_routes(_: usize, r: &Incoming) -> Reply {
@@ -924,7 +928,7 @@ async fn confirm_reservation_records_the_assertion_and_the_hold_stays_open() {
         route("releaseAgentReservation")
     );
     assert_eq!(
-        IDENTITY_AGENT_RESERVATION_OUTCOMES.last(),
+        IDENTITY_AGENT_RESERVATION_OUTCOMES.get(9),
         Some(&"confirmed")
     );
 

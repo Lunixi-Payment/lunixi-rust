@@ -16,7 +16,7 @@ fn ok(_: usize, _: &Incoming) -> Reply {
 
 #[test]
 fn route_table_and_helpers() {
-    assert_eq!(IDENTITY_ROUTES.len(), 25);
+    assert_eq!(IDENTITY_ROUTES.len(), 44);
     assert!(IDENTITY_ROUTES.iter().all(|route| !route.step_up));
     let links = json!({
         "linkedAccounts": [{"accountKeyHash": "h1"}],
@@ -72,6 +72,48 @@ async fn analysis_bodies_are_checked_before_sending() {
         assert!(
             matches!(identity.analyze(&bad).await, Err(Error::Invalid(_))),
             "{bad}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn analysis_sends_a_generated_request_nonce_or_the_callers_own() {
+    let (_server, client, seen) = recording_gateway(ok, 0).await;
+    let identity = client.identity();
+    let request = json!({"paymentId": "pay_1"});
+    identity.analyze_sync(&request).await.unwrap();
+    identity.analyze(&request).await.unwrap();
+    identity
+        .analyze_sync(&json!({"paymentId": "pay_1", "requestNonce": "nonce-fixture-1"}))
+        .await
+        .unwrap();
+    assert!(request.get("requestNonce").is_none());
+    let seen = seen.lock().unwrap();
+    let nonce = |index: usize| {
+        seen[index].body()["requestNonce"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let hex32 =
+        |text: &str| text.len() == 32 && text.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+    assert!(hex32(&nonce(0)) && hex32(&nonce(1)));
+    assert_ne!(nonce(0), nonce(1));
+    assert_eq!(nonce(2), "nonce-fixture-1");
+}
+
+#[tokio::test]
+async fn a_bad_request_nonce_is_refused_before_sending() {
+    let (_server, client, seen) = recording_gateway(ok, 0).await;
+    let identity = client.identity();
+    for nonce in [json!(""), json!("   "), json!("n".repeat(201)), json!(42)] {
+        let refused = identity
+            .analyze_sync(&json!({ "requestNonce": nonce }))
+            .await;
+        assert!(
+            matches!(refused, Err(Error::Invalid(message)) if message.contains("requestNonce must be")),
+            "{nonce}"
         );
     }
     assert!(seen.lock().unwrap().is_empty());

@@ -97,7 +97,7 @@ fn route_rows_and_value_sets() {
     );
     assert_eq!(
         route("listAgentMandates").query,
-        ["limit", "cursor", "status"]
+        ["limit", "cursor", "status", "parentMandateId"]
     );
     assert_eq!(route("revokeAgentMandate").optional, ["reason"]);
     assert_eq!(IDENTITY_AGENT_SURFACES, ["api", "mcp"]);
@@ -106,7 +106,7 @@ fn route_rows_and_value_sets() {
         identity_agent_error_code::MANDATE_NOT_FOUND,
         "identity.agent_mandate.not_found"
     );
-    assert_eq!(identity_agent_error_code::ALL.len(), 28);
+    assert_eq!(identity_agent_error_code::ALL.len(), 49);
     assert_eq!(
         route("commitAgentReservation").path,
         "/api/v1/identity/agents/reservations/:reservationId/commit"
@@ -115,9 +115,9 @@ fn route_rows_and_value_sets() {
         route("releaseAgentReservation").required,
         ["idempotencyKey"]
     );
-    assert_eq!(IDENTITY_AGENT_ACTIONS.len(), 70);
-    assert_eq!(IDENTITY_AGENT_ACTION_FAMILIES.len(), 13);
-    assert_eq!(IDENTITY_AGENT_MANDATE_REASON_CODES.len(), 26);
+    assert_eq!(IDENTITY_AGENT_ACTIONS.len(), 76);
+    assert_eq!(IDENTITY_AGENT_ACTION_FAMILIES.len(), 14);
+    assert_eq!(IDENTITY_AGENT_MANDATE_REASON_CODES.len(), 31);
     assert_eq!(
         IDENTITY_AGENT_RESERVATION_STATUSES,
         ["reserved", "committed", "released", "expired", "rejected"]
@@ -346,7 +346,7 @@ async fn create_sends_the_mandate_with_string_limits() {
         .agent_mandates()
         .create(&json!({
             "subject": {"type": "account", "id": "customer-test-42"},
-            "agent": {"issuerId": "agent.example", "actorId": "assistant-01"},
+            "agent": {"issuerId": "agent.example"},
             "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY", "maxCount": 10},
             "scope": {"productContexts": ["direct_api"]},
             "validUntil": "2027-01-08T00:00:00Z",
@@ -365,6 +365,37 @@ async fn create_sends_the_mandate_with_string_limits() {
         json!({"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY", "maxCount": 10})
     );
     assert_eq!(body["validUntil"], "2027-01-08T00:00:00Z");
+    // A mandate is granted to the publisher's agent: only issuerId is sent.
+    assert_eq!(body["agent"], json!({"issuerId": "agent.example"}));
+    // A mandate created before actors were removed still shows agent.actorId in the view.
+    assert_eq!(created["agent"]["actorId"], "assistant-01");
+}
+
+#[tokio::test]
+async fn create_and_its_challenge_refuse_an_agent_actor_naming_the_field() {
+    let (_server, client, seen) =
+        recording_gateway(|_, _| Reply::json(200, r#"{"success":true,"data":{}}"#), 0).await;
+    let mandates = client.identity().agent_mandates();
+    let request = json!({
+        "subject": {"type": "account", "id": "customer-test-42"},
+        "agent": {"issuerId": "agent.example", "actorId": "assistant-secret-01"},
+        "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
+        "validUntil": "2027-01-08T00:00:00Z",
+    });
+    for message in [
+        invalid(mandates.create(&request).await, "create"),
+        invalid(
+            mandates.create_confirmation_challenge(&request).await,
+            "challenge",
+        ),
+    ] {
+        assert_eq!(
+            message,
+            "agent.actorId is not supported: a mandate is granted to the publisher's agent (agent.issuerId)"
+        );
+        assert!(!message.contains("assistant-secret-01"));
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
