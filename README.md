@@ -355,6 +355,47 @@ The name, wallet, website, account, transaction and public procurement ban scree
 
 **Webhooks.** After `WebhookVerifier::verify`, read the data with `BankAccountTransactionReceived::from_event` (`bank_account.transaction.received`), `BankTransferWebhookData::from_event` (Bank Connect `bank_transfer.*`, not the payment `payment.bank_transfer.*` events), `BankPosDayClosed::from_event` (`bank_pos.day_closed`), `BankConnectionProviderChanged::from_event` (`bank_connection.provider_changed`), `InsuranceWebhookData::from_event` (`insurance_events::ORDER_EVENTS`) and `InsuranceLeadWebhookData::from_event` (`insurance.lead.submitted`). Event names: `bank_connect_events`, `bank_transfer_events`, `bank_connection_events`, `insurance_events`, `sanction_events`, with the `*_EVENT_TYPES` lists and subscription patterns.
 
+### Wallet fee rules
+
+Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`. The SDK's errors still carry no gateway message: the SDK reads it only to recognise this refusal and returns `Error::WalletFeeRequoteRequired` (its `reason()` is `fee_requote_required`); `is_wallet_fee_requote_error(&error)` is true for it and for `WALLET_INTEGRITY_INVALID`. A 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (a bulk payout whose balance does not cover amounts + fees + taxes) is `Error::WalletBulkInsufficientFunds` and keeps its amounts in `details` (`requiredMinor`, `availableMinor`, `shortfallMinor`, `amountMinor`, `feeTotalMinor`, `taxTotalMinor`, `currency`).
+
+Card spending quote (`operationType` `CARD_AUTH`): send the optional `merchantCode` (the merchant's 4-digit category code), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) and `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) to get the fee a real card spend would be charged. A field you leave out counts as not provided with the spend: a fee rule that looks at it does not apply. With any other `operationType` the gateway refuses these fields (400 `WALLET_VALIDATION`). Values: `wallet_fee_spend_region`, `wallet_fee_card_entry_mode`.
+
+Card top-up quote (`operationType` `TOPUP_CARD`): the card is charged the amount, and the fee and its tax come out of the money added to the wallet. When fee + tax is not less than the amount the quote carries `amountTooLow: true`, and starting that top-up is refused before the card is charged (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `wallet_fee_error_code::TOPUP_AMOUNT_TOO_LOW`): ask the customer for a higher amount. `amountTooLow` is `false` for every other movement; a gateway that does not send it yet means `false`.
+
+```rust
+use lunixi::{is_wallet_fee_requote_error, wallet_fee_operation_type, wallet_fee_rail, Error};
+
+let quote = wallet.fees().quote(&json!({
+    "programId": program_id, "operationType": wallet_fee_operation_type::W2IBAN_WITHDRAW,
+    "currency": "TRY", "amount": "50000", "endUserId": end_user_id, "rail": wallet_fee_rail::FAST,
+})).await?;
+// show feeAmount + taxTotal, appliedRuleName, allowance
+let mut request = iban_transfer.clone();
+request["feeQuoteToken"] = quote["feeQuoteToken"].clone();
+match wallet.transfers().initiate_w2_iban(&request, init_key).await {
+    Err(error) if is_wallet_fee_requote_error(&error) => {
+        // quote again, show the new fee and ask again (new key)
+    }
+    other => { other?; }
+}
+
+// a bulk payout whose balance does not cover amounts + fees + taxes
+if let Err(Error::WalletBulkInsufficientFunds { details, .. }) =
+    wallet.bulk_payouts().approve(batch_id, true, None).await
+{
+    let shortfall = details.get("shortfallMinor"); // minor units, in details["currency"]
+}
+
+// what a card spend would cost (card spending only)
+let card_quote = wallet.fees().quote(&json!({
+    "programId": program_id, "operationType": wallet_fee_operation_type::CARD_AUTH,
+    "currency": "TRY", "amount": "50000", "endUserId": end_user_id,
+    "merchantCode": "5411", "spendRegion": "INTERNATIONAL", "cardEntryMode": "CONTACTLESS",
+})).await?;
+```
+
+
 ## Subscriptions, KYC, identity and marketplace
 
 These clients describe every route once in a table (`SUBSCRIPTION_ROUTES`, `KYC_ROUTES`, `IDENTITY_ROUTES`, `MARKETPLACE_ROUTES`: method, path, `Idempotency-Key` rule — `route.idempotency_key_rule()` is `"required"`, `"optional"` or `"none"` —, body and query fields) and check each call against it before anything is sent. Bodies and filters are JSON objects (`Value::Null` for none); an unknown field or filter, a missing required field, a value outside its set or a key where the route takes none is `Error::Invalid`, and the error never carries a value (card data and document images included). Answers are the envelope's `data`; lists return `CursorPage` (send `next_cursor` back as `cursor`, or as `pageToken` for subscription lists, which also report `page_size`). Every call is signed.

@@ -6,6 +6,7 @@ use reqwest::{Url, redirect::Policy};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fmt,
     sync::Arc,
     time::{Duration, Instant},
@@ -943,11 +944,59 @@ fn validate_payment_body(path: &str, body: Option<&Value>) -> Result<()> {
     Ok(())
 }
 pub(crate) fn api_error(r: &Response) -> Error {
+    if let Some(error) = wallet_fee_error(r) {
+        return error;
+    }
     Error::Api {
         status: r.status,
         code: error_code(r).unwrap_or_else(|| "HTTP_ERROR".to_owned()),
         request_id: r.request_id.clone(),
     }
+}
+/// The wallet fee refusals recognised from an answer: a bulk payout whose
+/// balance does not cover its fees (with the allow-listed amounts) and a start
+/// whose quoted fee is stale. The gateway message is read only to recognise the
+/// second one; it is never kept.
+pub(crate) fn wallet_fee_error(r: &Response) -> Option<Error> {
+    let envelope = r.envelope.as_ref()?;
+    let code = error_code(r)?;
+    if code == crate::wallet_fee_error_code::BULK_INSUFFICIENT_FUNDS {
+        return Some(Error::WalletBulkInsufficientFunds {
+            details: safe_text_details(
+                envelope.get("details"),
+                crate::WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
+            ),
+            request_id: r.request_id.clone(),
+        });
+    }
+    let message = envelope.get("message").and_then(Value::as_str);
+    if code == crate::wallet_fee_error_code::VALIDATION
+        && crate::is_wallet_fee_requote_required(&code, message)
+    {
+        return Some(Error::WalletFeeRequoteRequired {
+            status: r.status,
+            code,
+            request_id: r.request_id.clone(),
+        });
+    }
+    None
+}
+/// The listed keys of `details` whose value is a short code-like text (1–64
+/// letters, digits and `_ . : -`): an amount in minor units, a currency.
+fn safe_text_details(details: Option<&Value>, keys: &[&str]) -> BTreeMap<String, String> {
+    let Some(details) = details.and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    keys.iter()
+        .filter_map(|key| {
+            let text = details.get(*key)?.as_str()?;
+            let safe = (1..=64).contains(&text.len())
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b));
+            safe.then(|| ((*key).to_owned(), text.to_owned()))
+        })
+        .collect()
 }
 /// The envelope's `code` when it is a safe identifier.
 pub(crate) fn error_code(r: &Response) -> Option<String> {

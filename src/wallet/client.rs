@@ -451,6 +451,24 @@ impl WalletCorporate<'_> {
 
 impl WalletFees<'_> {
     /// The fee, tax and total charge an operation would cost (`POST /fees/quote`).
+    ///
+    /// Optional `endUserId`, `rail`, `recipientType`, `merchantEndUserId` apply
+    /// the customer's fee rules; the answer adds `appliedRuleKey`,
+    /// `appliedRuleName`, `resultKind`, `tariffFee`, `clamp`, `allowance` and,
+    /// with `endUserId`, a signed `feeQuoteToken`: send it back to `initiate_*`
+    /// to hold the fee shown ([`crate::is_wallet_fee_requote_error`] when refused).
+    ///
+    /// Card spending (`operationType` `CARD_AUTH`): the optional `merchantCode`
+    /// (4 digits), `spendRegion` ([`crate::wallet_fee_spend_region`]) and
+    /// `cardEntryMode` ([`crate::wallet_fee_card_entry_mode`]) give the fee a
+    /// real card spend would be charged; a field left out counts as not
+    /// provided with the spend. With another `operationType` the gateway
+    /// refuses them (400 `WALLET_VALIDATION`).
+    ///
+    /// Card top-up (`TOPUP_CARD`): `amountTooLow` is `true` when fee + tax is
+    /// not less than the amount; starting that top-up is refused (422
+    /// [`crate::wallet_fee_error_code::TOPUP_AMOUNT_TOO_LOW`], an `Error::Api`;
+    /// the card is not charged).
     pub async fn quote(&self, request: &Value) -> Result<Value> {
         data(
             self.client,
@@ -876,7 +894,9 @@ impl WalletBulkPayouts<'_> {
     }
     /// Approves (`approve: true`) or declines (`false`, with `reason`) the
     /// batch (`POST /bulk-payouts/{batchId}/approve`). The approver must be a
-    /// different key than the creator.
+    /// different key than the creator. A batch with fees whose balance does
+    /// not cover amounts + fees + taxes is not approved:
+    /// [`Error::WalletBulkInsufficientFunds`] with the amounts in `details`.
     pub async fn approve(
         &self,
         batch_id: &str,

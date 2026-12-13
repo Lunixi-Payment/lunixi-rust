@@ -158,6 +158,7 @@ const TRANSFER_RULES: &[(&str, WalletFieldRule)] = &[
     ("currency", CURRENCY),
     ("paymentPurpose", text(64)),
     ("scheduleVersionId", text(64)),
+    ("feeQuoteToken", text(2048)),
     ("locale", text(8)),
 ];
 

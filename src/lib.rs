@@ -77,7 +77,9 @@ pub use card_present::{
 };
 pub use cards::{InstallmentOptionsRequest, StoreCardRequest};
 pub use client::{Client, Config, Method, Request, Response};
-pub use error::{Error, Result, WalletCustomerSessionErrorKind};
+pub use error::{
+    API_ERROR_REASON_FEE_REQUOTE_REQUIRED, Error, Result, WalletCustomerSessionErrorKind,
+};
 pub use fraud::{
     FRAUD_DECISION_WARNING_AFFECTS, FRAUD_DECISION_WARNING_CODES, FRAUD_EVENT_BATCH_LIMIT,
     FRAUD_EVENT_TYPES, Fraud, FraudHistoryImports, FraudNamedLists, FraudUkClaims, fraud_events,
@@ -245,11 +247,12 @@ pub use uk_claim::{
 };
 pub use wallet::{
     InMemoryWalletCustomerTokenStore, WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS,
-    WALLET_AMOUNT_PATTERN, WALLET_CLIENT_INSTANCE_ID_PATTERN, WALLET_CLIENT_LABEL_PATTERN,
+    WALLET_AMOUNT_PATTERN, WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
+    WALLET_CLIENT_INSTANCE_ID_PATTERN, WALLET_CLIENT_LABEL_PATTERN,
     WALLET_CUSTOMER_CONTACT_EMAIL_MAX, WALLET_CUSTOMER_CONTACT_FIELDS,
     WALLET_CUSTOMER_PASSWORD_POLICY_CODES, WALLET_CUSTOMER_SESSION_RULES,
-    WALLET_IDEMPOTENCY_KEY_MAX, WALLET_LOCALE_PATTERN, WALLET_NESTED_FIELDS,
-    WALLET_PORTAL_ACTION_CODE_PATTERN, WALLET_PORTAL_ACTION_KEY_PATTERN,
+    WALLET_FEE_REFUND_PURPOSE_PREFIX, WALLET_IDEMPOTENCY_KEY_MAX, WALLET_LOCALE_PATTERN,
+    WALLET_NESTED_FIELDS, WALLET_PORTAL_ACTION_CODE_PATTERN, WALLET_PORTAL_ACTION_KEY_PATTERN,
     WALLET_PORTAL_AMOUNT_FIELDS, WALLET_PORTAL_CONTACT_CHANGE_KEY_PATTERN,
     WALLET_PORTAL_CONTACT_CODE_PATTERN, WALLET_PORTAL_DEFAULT_REFRESH_SKEW_SECONDS,
     WALLET_PORTAL_PHONE_VERIFICATION_KEY_PATTERN, WALLET_PORTAL_ROUTES, WALLET_ROUTES,
@@ -257,14 +260,19 @@ pub use wallet::{
     WalletCorporate, WalletCustomerSessionInfo, WalletCustomerSessions, WalletCustomerTokenRecord,
     WalletCustomerTokenStore, WalletDeposits, WalletEndUsers, WalletFees, WalletFieldRule,
     WalletOperations, WalletPayments, WalletPortal, WalletPrograms, WalletQr, WalletQrImage,
-    WalletTopups, WalletTransfers, WalletWithdrawals, wallet_account_type, wallet_bulk_target_type,
-    wallet_corporate_account_status, wallet_customer_attach_status,
+    WalletTopups, WalletTransfers, WalletWithdrawals, is_wallet_fee_requote_error,
+    is_wallet_fee_requote_required, wallet_account_type, wallet_bulk_target_type,
+    wallet_card_fee_status, wallet_corporate_account_status, wallet_customer_attach_status,
     wallet_customer_enrollment_status, wallet_customer_identity_status,
     wallet_customer_session_delivery_channel, wallet_customer_session_error_code,
     wallet_customer_session_otp_purpose, wallet_customer_session_revoke_reason,
-    wallet_end_user_status, wallet_kyc_level, wallet_otp_channel, wallet_portal_key_rule,
-    wallet_portal_pass_through, wallet_portal_route, wallet_portal_rules, wallet_qr_image_format,
-    wallet_qr_type, wallet_route, wallet_route_rules,
+    wallet_end_user_status, wallet_fee_allowance_period, wallet_fee_allowance_unit,
+    wallet_fee_card_entry_mode, wallet_fee_clamp, wallet_fee_error_code, wallet_fee_operation_type,
+    wallet_fee_rail, wallet_fee_reason, wallet_fee_recipient_type, wallet_fee_refund_movement,
+    wallet_fee_result_kind, wallet_fee_spend_region, wallet_initiation_channel, wallet_kyc_level,
+    wallet_operation_type, wallet_otp_channel, wallet_portal_key_rule, wallet_portal_pass_through,
+    wallet_portal_route, wallet_portal_rules, wallet_qr_image_format, wallet_qr_type, wallet_route,
+    wallet_route_rules,
 };
 pub use webhook::{WebhookEvent, WebhookVerifier};
 

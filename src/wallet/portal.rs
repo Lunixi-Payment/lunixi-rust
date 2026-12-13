@@ -15,7 +15,7 @@ use super::rules::{apply_rules, checked_query, rule_matches};
 use super::values::wallet_customer_session_error_code as code;
 use crate::{
     Client, Error, Request, Response, Result,
-    client::{JSON_ACCEPT, SendOptions, error_code},
+    client::{JSON_ACCEPT, SendOptions, error_code, wallet_fee_error},
     route_table::{
         CursorPage, Route, check_fields, fill_path, find, minor_text, object_of, to_page, unwrap,
         valid_wallet_key,
@@ -48,7 +48,9 @@ const CUSTOMER_KEY_MAX: usize = 512;
 ///
 /// Errors: [`Error::WalletCustomerSession`] with `session_ended` (the stored
 /// record is deleted; start a new session) or kind `Binding` (signed with
-/// another key; the record is kept); otherwise `Error::Api`.
+/// another key; the record is kept); [`Error::WalletFeeRequoteRequired`] when a
+/// start that carried a `feeQuoteToken` is refused because the fee changed;
+/// otherwise `Error::Api`.
 pub struct WalletPortal<'a, S> {
     client: &'a Client,
     store: &'a S,
@@ -640,6 +642,9 @@ impl<'a, S: WalletCustomerTokenStore> WalletPortal<'a, S> {
                 attempt += 1;
                 token = self.refreshed(&token).await?;
                 continue;
+            }
+            if let Some(refusal) = wallet_fee_error(&response) {
+                return Err(refusal);
             }
             let typed = typed_error(
                 response.status,

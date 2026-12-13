@@ -110,6 +110,7 @@ pub const WALLET_PORTAL_ROUTES: &[Route] = &[
             "destinationPhone",
             "paymentPurpose",
             "scheduleVersionId",
+            "feeQuoteToken",
             "locale",
         ],
     ),

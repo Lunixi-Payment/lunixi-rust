@@ -1,6 +1,9 @@
 //! Wallet values and the route table (`/api/v1/wallet`).
 
-use crate::route_table::{NestedFields, Route};
+use crate::{
+    Error,
+    route_table::{NestedFields, Route},
+};
 
 /// End-user account types (`accountType`).
 pub mod wallet_account_type {
@@ -92,6 +95,382 @@ pub mod wallet_corporate_account_status {
     pub const ARCHIVED: &str = "ARCHIVED";
     /// Every status.
     pub const ALL: &[&str] = &[ACTIVE, ARCHIVED];
+}
+
+/// Movements a fee can be defined for (`operationType` of `fees().quote`, 15).
+/// Card spending (`CARD_AUTH`) is charged on the authorisation.
+pub mod wallet_fee_operation_type {
+    /// `W2W_TRANSFER`.
+    pub const W2W_TRANSFER: &str = "W2W_TRANSFER";
+    /// `W2IBAN_WITHDRAW`.
+    pub const W2IBAN_WITHDRAW: &str = "W2IBAN_WITHDRAW";
+    /// `WITHDRAW_BANK`.
+    pub const WITHDRAW_BANK: &str = "WITHDRAW_BANK";
+    /// `TOPUP_CARD`.
+    pub const TOPUP_CARD: &str = "TOPUP_CARD";
+    /// `TOPUP_AGENT`.
+    pub const TOPUP_AGENT: &str = "TOPUP_AGENT";
+    /// `PAYMENT_BUY`.
+    pub const PAYMENT_BUY: &str = "PAYMENT_BUY";
+    /// `BILL_PAY`.
+    pub const BILL_PAY: &str = "BILL_PAY";
+    /// `CASHOUT_ATM`.
+    pub const CASHOUT_ATM: &str = "CASHOUT_ATM";
+    /// `CASHOUT_QR`.
+    pub const CASHOUT_QR: &str = "CASHOUT_QR";
+    /// `TOPUP_TRANSFER`.
+    pub const TOPUP_TRANSFER: &str = "TOPUP_TRANSFER";
+    /// `BULK_PAYOUT_WALLET`.
+    pub const BULK_PAYOUT_WALLET: &str = "BULK_PAYOUT_WALLET";
+    /// `BULK_PAYOUT_IBAN`.
+    pub const BULK_PAYOUT_IBAN: &str = "BULK_PAYOUT_IBAN";
+    /// `CRYPTO_SWAP`.
+    pub const CRYPTO_SWAP: &str = "CRYPTO_SWAP";
+    /// `CRYPTO_TRANSFER`.
+    pub const CRYPTO_TRANSFER: &str = "CRYPTO_TRANSFER";
+    /// `CARD_AUTH`.
+    pub const CARD_AUTH: &str = "CARD_AUTH";
+    /// Every value.
+    pub const ALL: &[&str] = &[
+        W2W_TRANSFER,
+        W2IBAN_WITHDRAW,
+        WITHDRAW_BANK,
+        TOPUP_CARD,
+        TOPUP_AGENT,
+        PAYMENT_BUY,
+        BILL_PAY,
+        CASHOUT_ATM,
+        CASHOUT_QR,
+        TOPUP_TRANSFER,
+        BULK_PAYOUT_WALLET,
+        BULK_PAYOUT_IBAN,
+        CRYPTO_SWAP,
+        CRYPTO_TRANSFER,
+        CARD_AUTH,
+    ];
+}
+
+/// `operationType` of an operation.
+pub mod wallet_operation_type {
+    /// `W2W_TRANSFER`.
+    pub const W2W_TRANSFER: &str = "W2W_TRANSFER";
+    /// `W2IBAN_WITHDRAW`.
+    pub const W2IBAN_WITHDRAW: &str = "W2IBAN_WITHDRAW";
+    /// `WITHDRAW_BANK`.
+    pub const WITHDRAW_BANK: &str = "WITHDRAW_BANK";
+    /// `TOPUP_CARD`.
+    pub const TOPUP_CARD: &str = "TOPUP_CARD";
+    /// `TOPUP_TRANSFER`.
+    pub const TOPUP_TRANSFER: &str = "TOPUP_TRANSFER";
+    /// `TOPUP_AGENT`.
+    pub const TOPUP_AGENT: &str = "TOPUP_AGENT";
+    /// `TOPUP_REFUND`.
+    pub const TOPUP_REFUND: &str = "TOPUP_REFUND";
+    /// `PAYMENT_BUY`.
+    pub const PAYMENT_BUY: &str = "PAYMENT_BUY";
+    /// `REFUND_CREDIT`.
+    pub const REFUND_CREDIT: &str = "REFUND_CREDIT";
+    /// `CASHOUT_ATM`.
+    pub const CASHOUT_ATM: &str = "CASHOUT_ATM";
+    /// `CASHOUT_QR`.
+    pub const CASHOUT_QR: &str = "CASHOUT_QR";
+    /// `BILL_PAY`.
+    pub const BILL_PAY: &str = "BILL_PAY";
+    /// `CRYPTO_SWAP`.
+    pub const CRYPTO_SWAP: &str = "CRYPTO_SWAP";
+    /// `CARD_AUTH`.
+    pub const CARD_AUTH: &str = "CARD_AUTH";
+    /// `FEE_GOODWILL_CREDIT`.
+    pub const FEE_GOODWILL_CREDIT: &str = "FEE_GOODWILL_CREDIT";
+    /// Every value.
+    pub const ALL: &[&str] = &[
+        W2W_TRANSFER,
+        W2IBAN_WITHDRAW,
+        WITHDRAW_BANK,
+        TOPUP_CARD,
+        TOPUP_TRANSFER,
+        TOPUP_AGENT,
+        TOPUP_REFUND,
+        PAYMENT_BUY,
+        REFUND_CREDIT,
+        CASHOUT_ATM,
+        CASHOUT_QR,
+        BILL_PAY,
+        CRYPTO_SWAP,
+        CARD_AUTH,
+        FEE_GOODWILL_CREDIT,
+    ];
+}
+
+/// `resultKind` of a fee quote and `feeResultKind` of an operation.
+pub mod wallet_fee_result_kind {
+    /// `NO_TARIFF`.
+    pub const NO_TARIFF: &str = "NO_TARIFF";
+    /// `TARIFF`.
+    pub const TARIFF: &str = "TARIFF";
+    /// `OWN_FEE`.
+    pub const OWN_FEE: &str = "OWN_FEE";
+    /// `DISCOUNT`.
+    pub const DISCOUNT: &str = "DISCOUNT";
+    /// `FREE`.
+    pub const FREE: &str = "FREE";
+    /// `ALLOWANCE`.
+    pub const ALLOWANCE: &str = "ALLOWANCE";
+    /// Every value.
+    pub const ALL: &[&str] = &[NO_TARIFF, TARIFF, OWN_FEE, DISCOUNT, FREE, ALLOWANCE];
+}
+
+/// `feeReason` the customer portal returns (no internal rule key).
+pub mod wallet_fee_reason {
+    /// `NO_FEE`.
+    pub const NO_FEE: &str = "NO_FEE";
+    /// `TARIFF`.
+    pub const TARIFF: &str = "TARIFF";
+    /// `OWN_FEE`.
+    pub const OWN_FEE: &str = "OWN_FEE";
+    /// `DISCOUNT`.
+    pub const DISCOUNT: &str = "DISCOUNT";
+    /// `FREE`.
+    pub const FREE: &str = "FREE";
+    /// `ALLOWANCE`.
+    pub const ALLOWANCE: &str = "ALLOWANCE";
+    /// Every value.
+    pub const ALL: &[&str] = &[NO_FEE, TARIFF, OWN_FEE, DISCOUNT, FREE, ALLOWANCE];
+}
+
+/// `rail` of a fee quote (IBAN transfer / bank withdrawal).
+pub mod wallet_fee_rail {
+    /// `FAST`.
+    pub const FAST: &str = "FAST";
+    /// `EFT`.
+    pub const EFT: &str = "EFT";
+    /// `HAVALE`.
+    pub const HAVALE: &str = "HAVALE";
+    /// Every value.
+    pub const ALL: &[&str] = &[FAST, EFT, HAVALE];
+}
+
+/// `recipientType` of a fee quote (wallet-to-wallet transfer).
+pub mod wallet_fee_recipient_type {
+    /// `PERSONAL`.
+    pub const PERSONAL: &str = "PERSONAL";
+    /// `BUSINESS`.
+    pub const BUSINESS: &str = "BUSINESS";
+    /// Every value.
+    pub const ALL: &[&str] = &[PERSONAL, BUSINESS];
+}
+
+/// `spendRegion` of a card spending (`CARD_AUTH`) fee quote.
+pub mod wallet_fee_spend_region {
+    /// `DOMESTIC`.
+    pub const DOMESTIC: &str = "DOMESTIC";
+    /// `INTERNATIONAL`.
+    pub const INTERNATIONAL: &str = "INTERNATIONAL";
+    /// Every value.
+    pub const ALL: &[&str] = &[DOMESTIC, INTERNATIONAL];
+}
+
+/// `cardEntryMode` of a card spending (`CARD_AUTH`) fee quote: how the card
+/// was used.
+pub mod wallet_fee_card_entry_mode {
+    /// `CONTACTLESS`.
+    pub const CONTACTLESS: &str = "CONTACTLESS";
+    /// `CHIP`.
+    pub const CHIP: &str = "CHIP";
+    /// `ECOMMERCE`.
+    pub const ECOMMERCE: &str = "ECOMMERCE";
+    /// `OTHER`.
+    pub const OTHER: &str = "OTHER";
+    /// Every value.
+    pub const ALL: &[&str] = &[CONTACTLESS, CHIP, ECOMMERCE, OTHER];
+}
+
+/// `clamp` of a fee quote: raised to the minimum or cut to the maximum.
+pub mod wallet_fee_clamp {
+    /// `MIN`.
+    pub const MIN: &str = "MIN";
+    /// `MAX`.
+    pub const MAX: &str = "MAX";
+    /// Every value.
+    pub const ALL: &[&str] = &[MIN, MAX];
+}
+
+/// Unit of a free allowance: movements or a minor-unit amount.
+pub mod wallet_fee_allowance_unit {
+    /// `COUNT`.
+    pub const COUNT: &str = "COUNT";
+    /// `AMOUNT`.
+    pub const AMOUNT: &str = "AMOUNT";
+    /// Every value.
+    pub const ALL: &[&str] = &[COUNT, AMOUNT];
+}
+
+/// Period of a free allowance.
+pub mod wallet_fee_allowance_period {
+    /// `DAY`.
+    pub const DAY: &str = "DAY";
+    /// `WEEK`.
+    pub const WEEK: &str = "WEEK";
+    /// `MONTH`.
+    pub const MONTH: &str = "MONTH";
+    /// `YEAR`.
+    pub const YEAR: &str = "YEAR";
+    /// `LIFETIME`.
+    pub const LIFETIME: &str = "LIFETIME";
+    /// Every value.
+    pub const ALL: &[&str] = &[DAY, WEEK, MONTH, YEAR, LIFETIME];
+}
+
+/// `initiationChannel` of an operation: where it was started (set by the gateway).
+pub mod wallet_initiation_channel {
+    /// `APP`.
+    pub const APP: &str = "APP";
+    /// `API`.
+    pub const API: &str = "API";
+    /// `PANEL`.
+    pub const PANEL: &str = "PANEL";
+    /// `QR_MERCHANT`.
+    pub const QR_MERCHANT: &str = "QR_MERCHANT";
+    /// `QR_P2P`.
+    pub const QR_P2P: &str = "QR_P2P";
+    /// `TERMINAL`.
+    pub const TERMINAL: &str = "TERMINAL";
+    /// `CPM`.
+    pub const CPM: &str = "CPM";
+    /// `INVOICE`.
+    pub const INVOICE: &str = "INVOICE";
+    /// `AGENT`.
+    pub const AGENT: &str = "AGENT";
+    /// `ATM`.
+    pub const ATM: &str = "ATM";
+    /// `CARD_NETWORK`.
+    pub const CARD_NETWORK: &str = "CARD_NETWORK";
+    /// `BANK_INBOUND`.
+    pub const BANK_INBOUND: &str = "BANK_INBOUND";
+    /// `BULK`.
+    pub const BULK: &str = "BULK";
+    /// `SYSTEM`.
+    pub const SYSTEM: &str = "SYSTEM";
+    /// Every value.
+    pub const ALL: &[&str] = &[
+        APP,
+        API,
+        PANEL,
+        QR_MERCHANT,
+        QR_P2P,
+        TERMINAL,
+        CPM,
+        INVOICE,
+        AGENT,
+        ATM,
+        CARD_NETWORK,
+        BANK_INBOUND,
+        BULK,
+        SYSTEM,
+    ];
+}
+
+/// `feeStatus` of a card spend (portal card movements): `NONE` no fee;
+/// `RESERVED` the authorisation is open, the reserved fee is shown; `CHARGED`
+/// the spend cleared, the fee taken is shown; `RETURNED` declined, reversed or
+/// expired — the reserved fee is shown and `totalCharge` is `"0"`.
+pub mod wallet_card_fee_status {
+    /// `NONE`.
+    pub const NONE: &str = "NONE";
+    /// `RESERVED`.
+    pub const RESERVED: &str = "RESERVED";
+    /// `CHARGED`.
+    pub const CHARGED: &str = "CHARGED";
+    /// `RETURNED`.
+    pub const RETURNED: &str = "RETURNED";
+    /// Every value.
+    pub const ALL: &[&str] = &[NONE, RESERVED, CHARGED, RETURNED];
+}
+
+/// `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS`: minor-unit amounts in the
+/// batch currency (`requiredMinor` = amounts + fees + taxes, `shortfallMinor` =
+/// what is missing). They are the keys of
+/// [`Error::WalletBulkInsufficientFunds`](crate::Error::WalletBulkInsufficientFunds)
+/// `details`; nothing else of the answer is kept.
+pub const WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS: &[&str] = &[
+    "requiredMinor",
+    "availableMinor",
+    "shortfallMinor",
+    "amountMinor",
+    "feeTotalMinor",
+    "taxTotalMinor",
+    "currency",
+];
+
+/// `paymentPurpose` prefix of a fee refund credit (`FEE_GOODWILL_CREDIT`).
+pub const WALLET_FEE_REFUND_PURPOSE_PREFIX: &str = "FEE_REFUND:";
+
+/// The movement whose fee a fee refund credit returned (`FEE_REFUND:CASHOUT_ATM`
+/// → `CASHOUT_ATM`); `None` for any other purpose. The credit's
+/// `destinationRef` is the record the fee was taken on.
+pub fn wallet_fee_refund_movement(payment_purpose: &str) -> Option<&str> {
+    let movement = payment_purpose
+        .trim()
+        .strip_prefix(WALLET_FEE_REFUND_PURPOSE_PREFIX)?;
+    let valid = (1..=48).contains(&movement.len())
+        && movement
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    valid.then_some(movement)
+}
+
+/// Fee related error codes of the wallet routes.
+pub mod wallet_fee_error_code {
+    /// 400; with a `quote expired: … re-quote required` message the fee changed
+    /// since the quote.
+    pub const VALIDATION: &str = "WALLET_VALIDATION";
+    /// 400: the `feeQuoteToken` sent back was altered or is not readable.
+    pub const QUOTE_INVALID: &str = "WALLET_INTEGRITY_INVALID";
+    /// 422: a bulk payout with fees whose balance does not cover amounts + fees
+    /// + taxes.
+    pub const BULK_INSUFFICIENT_FUNDS: &str = "WALLET_BULK_INSUFFICIENT_FUNDS";
+    /// 422: a card top-up whose fee + tax is not less than the amount, so
+    /// nothing would reach the wallet. The card is not charged; ask for a
+    /// higher amount (the fee quote flags it with `amountTooLow`).
+    pub const TOPUP_AMOUNT_TOO_LOW: &str = "WALLET_TOPUP_AMOUNT_TOO_LOW";
+    /// The customer's free allowance was used up by another operation.
+    pub const ALLOWANCE_EXHAUSTED: &str = "WALLET_FEE_ALLOWANCE_EXHAUSTED";
+}
+
+/// True when an `initiate_*` call was refused because the fee shown to the
+/// customer is no longer the fee that would be charged (the fee changed, the
+/// `feeQuoteToken` expired after 10 minutes, or it belongs to another request).
+/// Quote again, show the new fee and ask the customer to confirm again; do not
+/// retry silently.
+///
+/// This is the check on a `code` and a gateway `message` you read yourself.
+/// The SDK's errors carry no gateway message (by design): on an error returned
+/// by the SDK use [`is_wallet_fee_requote_error`].
+pub fn is_wallet_fee_requote_required(code: &str, message: Option<&str>) -> bool {
+    if code == wallet_fee_error_code::QUOTE_INVALID {
+        return true;
+    }
+    if code != wallet_fee_error_code::VALIDATION {
+        return false;
+    }
+    let text = message.unwrap_or_default().to_ascii_lowercase();
+    text.find("quote expired:")
+        .is_some_and(|start| text[start..].contains("re-quote required"))
+}
+
+/// True when `error` is an `initiate_*` refusal because the fee shown to the
+/// customer is no longer the fee that would be charged:
+/// [`Error::WalletFeeRequoteRequired`] (the fee changed, the `feeQuoteToken`
+/// expired or it belongs to another request) or `Error::Api` with
+/// [`wallet_fee_error_code::QUOTE_INVALID`] (an altered or unreadable token).
+/// Quote again, show the new fee and ask the customer to confirm again; do not
+/// retry silently.
+pub fn is_wallet_fee_requote_error(error: &Error) -> bool {
+    match error {
+        Error::WalletFeeRequoteRequired { .. } => true,
+        Error::Api { code, .. } => code == wallet_fee_error_code::QUOTE_INVALID,
+        _ => false,
+    }
 }
 
 /// Customer session revoke reasons (`reason` of `customer_sessions().revoke`).
@@ -341,6 +720,7 @@ const IBAN_INITIATE_OPTIONAL: &[&str] = &[
     "bankCode",
     "paymentPurpose",
     "scheduleVersionId",
+    "feeQuoteToken",
     "otpDestination",
     "otpChannel",
     "locale",
@@ -501,9 +881,22 @@ pub const WALLET_ROUTES: &[Route] = &[
     .with_key()
     .with_body(&["rows"], &["reason"]),
     // Fees
+    // endUserId: fee rules for this customer + a signed feeQuoteToken in the
+    // answer. rail, recipientType, merchantEndUserId: context of the fee rules.
+    // merchantCode (4 digits), spendRegion, cardEntryMode: card spending
+    // (operationType CARD_AUTH) only; the gateway refuses them otherwise.
     Route::new("quoteFees", "POST", "/api/v1/wallet/fees/quote").with_body(
         &["programId", "operationType", "currency", "amount"],
-        &["at"],
+        &[
+            "at",
+            "endUserId",
+            "rail",
+            "recipientType",
+            "merchantEndUserId",
+            "merchantCode",
+            "spendRegion",
+            "cardEntryMode",
+        ],
     ),
     // Wallet-to-wallet transfers
     Route::new("quoteW2W", "POST", "/api/v1/wallet/transfers/w2w/quote").with_body(
@@ -519,6 +912,7 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "destinationPhone",
                 "paymentPurpose",
                 "scheduleVersionId",
+                "feeQuoteToken",
                 "otpDestination",
                 "otpChannel",
                 "locale",

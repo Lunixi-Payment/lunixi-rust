@@ -268,6 +268,47 @@ Web sitesi taraması host'u kanonik biçimde listelerdeki web siteleriyle karş�
 
 **Webhook'lar.** `WebhookVerifier::verify` sonrasında veriyi `BankAccountTransactionReceived::from_event` (`bank_account.transaction.received`), `BankTransferWebhookData::from_event` (Bank Connect `bank_transfer.*`; ödemenin `payment.bank_transfer.*` olayları değil), `BankPosDayClosed::from_event` (`bank_pos.day_closed`), `BankConnectionProviderChanged::from_event` (`bank_connection.provider_changed`), `InsuranceWebhookData::from_event` (`insurance_events::ORDER_EVENTS`) ve `InsuranceLeadWebhookData::from_event` (`insurance.lead.submitted`) ile okuyun. Olay adları: `bank_connect_events`, `bank_transfer_events`, `bank_connection_events`, `insurance_events`, `sanction_events`; `*_EVENT_TYPES` listeleri ve abonelik kalıplarıyla.
 
+### Cüzdan ücret kuralları
+
+Ücret kuralları: teklifi müşteriyle alın (`endUserId`; kural bunlara bakıyorsa `rail` / `recipientType` / `merchantEndUserId`) ve ücreti nedeniyle gösterin: `appliedRuleName` (kurala panelde verdiğiniz ad, müşteriye dönük metin), `resultKind` ve kalan ücretsiz hak (`allowance`: `unit`, `period`, `limit`, `remaining`). İşlemi başlatırken teklifteki `feeQuoteToken` değerini geri gönderin: müşteri onaylamadan önce ücret değiştiyse (kural ya da tarife değişti, hak kullanıldı ya da belge 10 dakikadan eski) gateway başlatmayı reddeder (400 `WALLET_VALIDATION` "… re-quote required"; değiştirilmiş belgede `WALLET_INTEGRITY_INVALID`) ve para hareket etmez. Yeniden teklif alın, yeni ücreti gösterin ve müşteriden yeni anahtarla yeniden onay isteyin; sessizce yeniden denemeyin. İşlemler `initiationChannel`, `feeRuleName` ve `feeResultKind` taşır. SDK'nın hataları gateway mesajını yine taşımaz: SDK mesajı yalnız bu reddi tanımak için okur ve `Error::WalletFeeRequoteRequired` döndürür (`reason()` değeri `fee_requote_required`); `is_wallet_fee_requote_error(&error)` hem bu hatada hem `WALLET_INTEGRITY_INVALID` kodunda true döner. 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (bakiyesi tutar + ücret + vergiyi karşılamayan toplu ödeme) `Error::WalletBulkInsufficientFunds` olur ve tutarları `details` içinde taşır (`requiredMinor`, `availableMinor`, `shortfallMinor`, `amountMinor`, `feeTotalMinor`, `taxTotalMinor`, `currency`).
+
+Kart harcaması teklifi (`operationType` `CARD_AUTH`): gerçek bir kart harcamasında alınacak ücreti görmek için isteğe bağlı `merchantCode` (işyeri kodu, 4 rakam), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) ve `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) alanlarını gönderin. Göndermediğiniz alan harcamada bilgi gelmemiş sayılır: o alana bakan ücret kuralı uygulanmaz. Başka bir `operationType` ile gateway bu alanları reddeder (400 `WALLET_VALIDATION`). Değerler: `wallet_fee_spend_region`, `wallet_fee_card_entry_mode`.
+
+Kartla yükleme teklifi (`operationType` `TOPUP_CARD`): karttan yükleme tutarı çekilir, ücret ve vergisi cüzdana geçen tutardan düşer. Ücret + vergi tutardan küçük değilse teklif `amountTooLow: true` taşır ve bu tutarla yükleme, kart çekilmeden reddedilir (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `wallet_fee_error_code::TOPUP_AMOUNT_TOO_LOW`): müşteriden daha yüksek bir tutar isteyin. Diğer hareketlerde `amountTooLow` her zaman `false` olur; alanı henüz göndermeyen gateway için `false` sayın.
+
+```rust
+use lunixi::{is_wallet_fee_requote_error, wallet_fee_operation_type, wallet_fee_rail, Error};
+
+let quote = wallet.fees().quote(&json!({
+    "programId": program_id, "operationType": wallet_fee_operation_type::W2IBAN_WITHDRAW,
+    "currency": "TRY", "amount": "50000", "endUserId": end_user_id, "rail": wallet_fee_rail::FAST,
+})).await?;
+// show feeAmount + taxTotal, appliedRuleName, allowance
+let mut request = iban_transfer.clone();
+request["feeQuoteToken"] = quote["feeQuoteToken"].clone();
+match wallet.transfers().initiate_w2_iban(&request, init_key).await {
+    Err(error) if is_wallet_fee_requote_error(&error) => {
+        // quote again, show the new fee and ask again (new key)
+    }
+    other => { other?; }
+}
+
+// a bulk payout whose balance does not cover amounts + fees + taxes
+if let Err(Error::WalletBulkInsufficientFunds { details, .. }) =
+    wallet.bulk_payouts().approve(batch_id, true, None).await
+{
+    let shortfall = details.get("shortfallMinor"); // minor units, in details["currency"]
+}
+
+// what a card spend would cost (card spending only)
+let card_quote = wallet.fees().quote(&json!({
+    "programId": program_id, "operationType": wallet_fee_operation_type::CARD_AUTH,
+    "currency": "TRY", "amount": "50000", "endUserId": end_user_id,
+    "merchantCode": "5411", "spendRegion": "INTERNATIONAL", "cardEntryMode": "CONTACTLESS",
+})).await?;
+```
+
+
 ## Abonelik, KYC, kimlik ve pazaryeri
 
 Bu istemciler her rotayı bir tabloda bir kez tanımlar (`SUBSCRIPTION_ROUTES`, `KYC_ROUTES`, `IDENTITY_ROUTES`, `MARKETPLACE_ROUTES`: metot, yol, `Idempotency-Key` kuralı — `route.idempotency_key_rule()` değeri `"required"`, `"optional"` veya `"none"` olur —, gövde ve sorgu alanları) ve her çağrıyı hiçbir şey gönderilmeden önce bu tabloyla denetler. Gövdeler ve filtreler JSON nesneleridir (yoksa `Value::Null`); bilinmeyen alan veya filtre, eksik zorunlu alan, kümesi dışında bir değer ya da anahtar almayan bir rotada anahtar `Error::Invalid` olur ve hata hiçbir zaman değer taşımaz (kart verisi ve belge görselleri dahil). Yanıtlar zarfın `data` alanıdır; listeler `CursorPage` döndürür (`next_cursor` değerini `cursor` olarak, `page_size` de bildiren abonelik listelerinde ise `pageToken` olarak geri gönderin). Her çağrı imzalıdır.

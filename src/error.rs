@@ -1,4 +1,10 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
+
+/// [`Error::reason`] of a wallet start refused because the fee shown to the
+/// customer is stale ([`Error::WalletFeeRequoteRequired`]): quote again and ask
+/// the customer to confirm the new fee. The same fixed value as in the other
+/// Lunixi SDKs.
+pub const API_ERROR_REASON_FEE_REQUOTE_REQUIRED: &str = "fee_requote_required";
 
 /// A safe SDK error. Upstream bodies, credentials and URLs are never retained.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +107,33 @@ pub enum Error {
     /// Your wallet customer token store failed (`get`, `set`, `delete` or
     /// `with_lock`). Return it from a store implementation.
     TokenStore,
+    /// Wallet: an `initiate_*` call was refused because the fee shown to the
+    /// customer is no longer the fee that would be charged (400
+    /// `WALLET_VALIDATION` "quote expired: … re-quote required": the fee
+    /// changed, the `feeQuoteToken` expired after 10 minutes, or it belongs to
+    /// another request). No money moved. Quote again, show the new fee and ask
+    /// the customer to confirm again with a new key; never retry silently.
+    /// The gateway message is read only to recognise this refusal and is not
+    /// kept; [`Error::reason`] is [`API_ERROR_REASON_FEE_REQUOTE_REQUIRED`].
+    /// `status` / `code` are the HTTP answer's.
+    WalletFeeRequoteRequired {
+        status: u16,
+        code: String,
+        request_id: Option<String>,
+    },
+    /// Wallet: 422 `WALLET_BULK_INSUFFICIENT_FUNDS` — a bulk payout with fees
+    /// was not approved because the balance does not cover amounts + fees +
+    /// taxes. `details` keeps only the keys of
+    /// [`WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS`](crate::WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS)
+    /// (`requiredMinor`, `availableMinor`, `shortfallMinor`, `amountMinor`,
+    /// `feeTotalMinor`, `taxTotalMinor`, `currency`) whose value is a text of
+    /// 1–64 letters, digits and `_ . : -`: minor-unit amounts in the batch
+    /// currency. A key the gateway did not send (or sent in another form) is
+    /// absent; nothing else of the answer is kept.
+    WalletBulkInsufficientFunds {
+        details: BTreeMap<String, String>,
+        request_id: Option<String>,
+    },
 }
 
 /// The kind of an [`Error::WalletCustomerSession`].
@@ -178,6 +211,13 @@ impl fmt::Display for Error {
                 "lunixi: the wallet customer session revoke did not finish; send the same revoke again",
             ),
             Self::TokenStore => f.write_str("lunixi: wallet customer token store failed"),
+            Self::WalletFeeRequoteRequired { status, code, .. } => write!(
+                f,
+                "lunixi: the wallet fee changed since the quote (HTTP {status}, code {code}); quote again and ask the customer to confirm"
+            ),
+            Self::WalletBulkInsufficientFunds { .. } => f.write_str(
+                "lunixi: the wallet bulk payout balance does not cover amounts, fees and taxes (HTTP 422, code WALLET_BULK_INSUFFICIENT_FUNDS)",
+            ),
         }
     }
 }
@@ -189,6 +229,17 @@ impl Error {
     /// `physical_pos.payment.void_after_settlement`.
     pub const PHYSICAL_POS_VOID_AFTER_SETTLEMENT_CODE: &str =
         "physical_pos.payment.void_after_settlement";
+
+    /// What the SDK itself recognised about a refusal, as a fixed value (never
+    /// the gateway's text); `None` otherwise. Today
+    /// [`API_ERROR_REASON_FEE_REQUOTE_REQUIRED`] for
+    /// [`Error::WalletFeeRequoteRequired`].
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::WalletFeeRequoteRequired { .. } => Some(API_ERROR_REASON_FEE_REQUOTE_REQUIRED),
+            _ => None,
+        }
+    }
 }
 /// SDK result type.
 pub type Result<T> = std::result::Result<T, Error>;

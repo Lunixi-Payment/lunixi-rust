@@ -582,6 +582,46 @@ async fn portal_calls_carry_the_customer_bearer_and_the_signature_of_the_same_ke
 }
 
 #[tokio::test]
+async fn a_stale_fee_quote_on_the_portal_is_the_typed_refusal_and_the_session_is_kept() {
+    let (_server, client, seen, _tokens) = gateway(
+        |_| {
+            Reply::json(
+                400,
+                &json!({
+                    "code": "WALLET_VALIDATION",
+                    "message": "quote expired: fee quote is no longer valid — re-quote required",
+                })
+                .to_string(),
+            )
+        },
+        0,
+    )
+    .await;
+    let store = InMemoryWalletCustomerTokenStore::new();
+    let wallet = client.wallet();
+    let portal = wallet.portal(CUSTOMER_KEY, &store).unwrap();
+    portal.save_session(&issued(1)).await.unwrap();
+    let error = portal
+        .initiate_w2w(
+            &json!({"sourceWalletAccountId": ACCOUNT, "destinationWalletNo": "5810763412", "amount": "12550", "currency": "TRY", "feeQuoteToken": "signed.quote"}),
+            "w2w-init-1",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        Error::WalletFeeRequoteRequired {
+            status: 400,
+            code: "WALLET_VALIDATION".into(),
+            request_id: None,
+        }
+    );
+    assert!(lunixi::is_wallet_fee_requote_error(&error));
+    assert!(portal.has_session().await.unwrap());
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn every_portal_route_is_reachable_and_keyed_as_its_route_says() {
     let (_server, client, seen, _) = gateway(ok, 0).await;
     let store = InMemoryWalletCustomerTokenStore::new();

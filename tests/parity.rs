@@ -920,6 +920,68 @@ fn value_lists_match_the_catalog() {
             wallet_corporate_account_status::ALL,
         ),
         (
+            "wallet",
+            "WalletFeeOperationType.ALL".into(),
+            wallet_fee_operation_type::ALL,
+        ),
+        (
+            "wallet",
+            "WalletOperationType.ALL".into(),
+            wallet_operation_type::ALL,
+        ),
+        (
+            "wallet",
+            "WalletFeeResultKind.ALL".into(),
+            wallet_fee_result_kind::ALL,
+        ),
+        (
+            "wallet",
+            "WalletFeeReason.ALL".into(),
+            wallet_fee_reason::ALL,
+        ),
+        ("wallet", "WalletFeeRail.ALL".into(), wallet_fee_rail::ALL),
+        (
+            "wallet",
+            "WalletFeeRecipientType.ALL".into(),
+            wallet_fee_recipient_type::ALL,
+        ),
+        (
+            "wallet",
+            "WalletFeeSpendRegion.ALL".into(),
+            wallet_fee_spend_region::ALL,
+        ),
+        (
+            "wallet",
+            "WalletFeeCardEntryMode.ALL".into(),
+            wallet_fee_card_entry_mode::ALL,
+        ),
+        ("wallet", "WalletFeeClamp.ALL".into(), wallet_fee_clamp::ALL),
+        (
+            "wallet",
+            "WalletFeeAllowanceUnit.ALL".into(),
+            wallet_fee_allowance_unit::ALL,
+        ),
+        (
+            "wallet",
+            "WalletFeeAllowancePeriod.ALL".into(),
+            wallet_fee_allowance_period::ALL,
+        ),
+        (
+            "wallet",
+            "WalletInitiationChannel.ALL".into(),
+            wallet_initiation_channel::ALL,
+        ),
+        (
+            "wallet",
+            "WalletCardFeeStatus.ALL".into(),
+            wallet_card_fee_status::ALL,
+        ),
+        (
+            "wallet",
+            "WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS".into(),
+            WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
+        ),
+        (
             "bank-connect",
             "BANK_CONNECT_EVENT_TYPES".into(),
             BANK_CONNECT_EVENT_TYPES,
