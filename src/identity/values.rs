@@ -18,6 +18,7 @@ pub const IDENTITY_ANALYZE_FIELDS: &[&str] = &[
     "metadata",
     "paymentId",
     "requestNonce",
+    "telemetry",
 ];
 
 /// Longest `requestNonce` of the analysis the gateway accepts.

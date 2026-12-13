@@ -85,11 +85,19 @@ async fn analysis_sends_a_generated_request_nonce_or_the_callers_own() {
     identity.analyze_sync(&request).await.unwrap();
     identity.analyze(&request).await.unwrap();
     identity
-        .analyze_sync(&json!({"paymentId": "pay_1", "requestNonce": "nonce-fixture-1"}))
+        .analyze_sync(&json!({
+            "paymentId": "pay_1",
+            "requestNonce": "nonce-fixture-1",
+            "telemetry": {"agentSignals": {"schemaVersion": 1}}
+        }))
         .await
         .unwrap();
     assert!(request.get("requestNonce").is_none());
     let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen[2].body()["telemetry"]["agentSignals"]["schemaVersion"],
+        1
+    );
     let nonce = |index: usize| {
         seen[index].body()["requestNonce"]
             .as_str()
