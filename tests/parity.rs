@@ -272,6 +272,7 @@ operations! { client, a;
     "wallet.payments.collect" => wallet/payments.collect(&a.body, "k");
     "wallet.payments.get" => wallet/payments.get("x");
     "wallet.payments.getCommission" => wallet/payments.get_commission("x");
+    "wallet.payments.refund" => wallet/payments.refund("x", &a.body, "k");
     "wallet.qr.create" => wallet/qr.create(&a.body, "k");
     "wallet.qr.list" => wallet/qr.list(&a.body);
     "wallet.qr.get" => wallet/qr.get("x");

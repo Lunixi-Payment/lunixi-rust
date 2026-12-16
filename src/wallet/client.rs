@@ -781,6 +781,27 @@ impl WalletPayments<'_> {
         )
         .await
     }
+    /// Refunds a completed payment in full
+    /// (`POST /payments/{operationId}/refund`; key required). The payment
+    /// becomes `REVERSED`; `amount` (must equal the paid amount), `currency`
+    /// and `orderRef` are optional checks. The key is the refund's identity:
+    /// retry a timeout or 5xx with the same key.
+    pub async fn refund(
+        &self,
+        operation_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "refundPayment",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
     /// The commission of a business account
     /// (`GET /business-accounts/{businessAccountId}/commission`).
     pub async fn get_commission(&self, business_account_id: &str) -> Result<Value> {

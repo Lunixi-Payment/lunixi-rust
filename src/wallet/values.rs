@@ -1142,6 +1142,13 @@ pub const WALLET_ROUTES: &[Route] = &[
         ),
     Route::new("getPayment", "GET", "/api/v1/wallet/payments/:operationId"),
     Route::new(
+        "refundPayment",
+        "POST",
+        "/api/v1/wallet/payments/:operationId/refund",
+    )
+    .with_key()
+    .with_body(&[], &["amount", "currency", "orderRef", "reason"]),
+    Route::new(
         "getBusinessCommission",
         "GET",
         "/api/v1/wallet/business-accounts/:businessAccountId/commission",
