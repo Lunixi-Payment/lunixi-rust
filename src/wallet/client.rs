@@ -781,11 +781,13 @@ impl WalletPayments<'_> {
         )
         .await
     }
-    /// Refunds a completed payment in full
-    /// (`POST /payments/{operationId}/refund`; key required). The payment
-    /// becomes `REVERSED`; `amount` (must equal the paid amount), `currency`
-    /// and `orderRef` are optional checks. The key is the refund's identity:
-    /// retry a timeout or 5xx with the same key.
+    /// Refunds a completed payment in full or in part
+    /// (`POST /payments/{operationId}/refund`; key required). Without `amount`
+    /// and `items` the remaining amount is refunded; `items`
+    /// (`lineNo`, `amount?`, `quantity?`) names the returned basket lines. The
+    /// payment becomes `REVERSED` with the last refund; `currency` and
+    /// `orderRef` are optional checks. The key is the refund's identity: retry
+    /// a timeout or 5xx with the same key; a new key is a new refund.
     pub async fn refund(
         &self,
         operation_id: &str,
