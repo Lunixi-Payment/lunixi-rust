@@ -1056,6 +1056,7 @@ pub const WALLET_ROUTES: &[Route] = &[
         "status",
         "operationType",
         "destinationWalletAccountId",
+        "participantWalletAccountId",
         "limit",
         "cursor",
     ]),

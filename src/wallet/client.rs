@@ -624,7 +624,8 @@ impl WalletWithdrawals<'_> {
 
 impl WalletOperations<'_> {
     /// Operations (`endUserId`, `walletAccountId`, `status`, `operationType`,
-    /// `destinationWalletAccountId`, `limit`, `cursor`).
+    /// `destinationWalletAccountId`, `participantWalletAccountId` (source OR destination
+    /// account, one cursor), `limit`, `cursor`).
     pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
         page(self.client, "listOperations", &[], filters).await
     }
