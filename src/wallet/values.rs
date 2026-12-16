@@ -387,6 +387,87 @@ pub mod wallet_card_fee_status {
     pub const ALL: &[&str] = &[NONE, RESERVED, CHARGED, RETURNED];
 }
 
+/// `unit` of a wallet basket item (how `quantity` is counted); the gateway
+/// default is `PIECE`.
+pub mod wallet_basket_unit {
+    /// `PIECE`.
+    pub const PIECE: &str = "PIECE";
+    /// `KG`.
+    pub const KG: &str = "KG";
+    /// `G`.
+    pub const G: &str = "G";
+    /// `L`.
+    pub const L: &str = "L";
+    /// `ML`.
+    pub const ML: &str = "ML";
+    /// `M`.
+    pub const M: &str = "M";
+    /// `HOUR`.
+    pub const HOUR: &str = "HOUR";
+    /// `DAY`.
+    pub const DAY: &str = "DAY";
+    /// `MONTH`.
+    pub const MONTH: &str = "MONTH";
+    /// `SERVICE`.
+    pub const SERVICE: &str = "SERVICE";
+    /// Every value.
+    pub const ALL: &[&str] = &[PIECE, KG, G, L, ML, M, HOUR, DAY, MONTH, SERVICE];
+}
+
+/// 400 basket errors of the wallet payment, collect and QR routes; nothing is
+/// booked.
+pub mod wallet_basket_error_code {
+    /// `basketItems` is missing (payment request, collect, merchant dynamic QR).
+    pub const REQUIRED: &str = "WALLET_BASKET_REQUIRED";
+    /// An item or `orderDescription` is not valid, or a basket was sent where
+    /// none is taken.
+    pub const INVALID: &str = "WALLET_BASKET_INVALID";
+    /// The item prices do not add up to `amount`.
+    pub const TOTAL_MISMATCH: &str = "WALLET_BASKET_TOTAL_MISMATCH";
+    /// More than 200 items, or a basket larger than 128 KB.
+    pub const TOO_LARGE: &str = "WALLET_BASKET_TOO_LARGE";
+}
+
+/// Required fields of a wallet basket item (the card basket item); `price` is
+/// the line total in minor units and the prices add up to `amount`.
+pub const WALLET_BASKET_ITEM_REQUIRED: &[&str] = &["id", "name", "price", "category1", "itemType"];
+/// Optional fields of a wallet basket item. With `unitPrice`, `price` =
+/// `unitPrice` × `quantity` − `discountAmount`.
+pub const WALLET_BASKET_ITEM_OPTIONAL: &[&str] = &[
+    "category2",
+    "productCategory",
+    "quantity",
+    "unit",
+    "unitPrice",
+    "discountAmount",
+    "vatRate",
+    "vatAmount",
+    "sku",
+    "barcode",
+    "description",
+    "imageUrl",
+    "productUrl",
+];
+/// Basket item fields that carry a minor-unit amount string (`"0"` allowed).
+pub const WALLET_BASKET_AMOUNT_FIELDS: &[&str] =
+    &["price", "unitPrice", "discountAmount", "vatAmount"];
+/// Basket fields of a payment / operation detail (`operation`); all `null`
+/// without a basket.
+pub const WALLET_BASKET_DETAIL_FIELDS: &[&str] = &[
+    "basketItems",
+    "orderDescription",
+    "basketItemCount",
+    "basketDigest",
+];
+/// The most items a wallet basket takes.
+pub const WALLET_BASKET_MAX_ITEMS: usize = 200;
+/// The longest `orderDescription`, in characters.
+pub const WALLET_ORDER_DESCRIPTION_MAX: usize = 140;
+/// `quantity`: a decimal string with at most 3 fraction digits, greater than 0.
+pub const WALLET_BASKET_QUANTITY_PATTERN: &str = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,3})?$";
+/// `vatRate`: a percentage string between 0 and 100, at most 2 fraction digits.
+pub const WALLET_BASKET_VAT_RATE_PATTERN: &str = r"^(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?$";
+
 /// `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS`: minor-unit amounts in the
 /// batch currency (`requiredMinor` = amounts + fees + taxes, `shortfallMinor` =
 /// what is missing). They are the keys of
@@ -1030,7 +1111,7 @@ pub const WALLET_ROUTES: &[Route] = &[
     Route::new("requestPayment", "POST", "/api/v1/wallet/payments/buy")
         .with_key()
         .with_body(
-            &["amount", "currency", "paymentPurpose"],
+            &["amount", "currency", "paymentPurpose", "basketItems"],
             &[
                 "buyerWalletNo",
                 "buyerPhone",
@@ -1039,6 +1120,7 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "otpDestination",
                 "otpChannel",
                 "locale",
+                "orderDescription",
             ],
         ),
     Route::new(
@@ -1054,8 +1136,8 @@ pub const WALLET_ROUTES: &[Route] = &[
     Route::new("collectByCode", "POST", "/api/v1/wallet/collect")
         .with_key()
         .with_body(
-            &["code", "amount", "currency"],
-            &["orderRef", "paymentPurpose", "locale"],
+            &["code", "amount", "currency", "basketItems"],
+            &["orderRef", "paymentPurpose", "locale", "orderDescription"],
         ),
     Route::new("getPayment", "GET", "/api/v1/wallet/payments/:operationId"),
     Route::new(
@@ -1075,6 +1157,9 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "amount",
                 "expiresInSeconds",
                 "metadata",
+                // MERCHANT_DYNAMIC only, where basketItems is required.
+                "basketItems",
+                "orderDescription",
             ],
         ),
     Route::new("listQr", "GET", "/api/v1/wallet/qr").with_query(&[

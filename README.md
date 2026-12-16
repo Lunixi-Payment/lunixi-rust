@@ -355,6 +355,25 @@ The name, wallet, website, account, transaction and public procurement ban scree
 
 **Webhooks.** After `WebhookVerifier::verify`, read the data with `BankAccountTransactionReceived::from_event` (`bank_account.transaction.received`), `BankTransferWebhookData::from_event` (Bank Connect `bank_transfer.*`, not the payment `payment.bank_transfer.*` events), `BankPosDayClosed::from_event` (`bank_pos.day_closed`), `BankConnectionProviderChanged::from_event` (`bank_connection.provider_changed`), `InsuranceWebhookData::from_event` (`insurance_events::ORDER_EVENTS`) and `InsuranceLeadWebhookData::from_event` (`insurance.lead.submitted`). Event names: `bank_connect_events`, `bank_transfer_events`, `bank_connection_events`, `insurance_events`, `sanction_events`, with the `*_EVENT_TYPES` lists and subscription patterns.
 
+### Wallet basket
+
+`payments().request` and `payments().collect` require `basketItems`: what the buyer pays for, line by line. `qr().create` requires it on a `MERCHANT_DYNAMIC` QR (kept with the QR and copied to the payment) and refuses it on the other QR types. An item carries the card basket item fields (`WALLET_BASKET_ITEM_REQUIRED`: `id`, `name`, `price`, `category1`, `itemType`) and the optional ones (`WALLET_BASKET_ITEM_OPTIONAL`: `category2`, `productCategory`, `quantity`, `unit` (`wallet_basket_unit`), `unitPrice`, `discountAmount`, `vatRate`, `vatAmount`, `sku`, `barcode`, `description`, `imageUrl`, `productUrl`). `price` is the line total in minor units, and the prices add up to `amount`; shipping is an item too. With `unitPrice`, `price` = `unitPrice` × `quantity` − `discountAmount`. At most 200 items. `orderDescription` (at most 140 characters) is the order title the buyer sees.
+
+```rust
+wallet.payments().request(&json!({
+    "buyerWalletNo": buyer_wallet_no, "amount": "9900", "currency": "TRY", "paymentPurpose": "ORDER",
+    "orderRef": order_ref, "orderDescription": "2 items — Coffee, Shipping",
+    "basketItems": [
+        {"id": "COFFEE-250", "name": "Filter Coffee 250 g", "price": "8900", "category1": "Food",
+         "itemType": "PHYSICAL", "quantity": "2", "unitPrice": "4450"},
+        {"id": "SHIPPING", "name": "Shipping", "price": "1000", "category1": "Shipping",
+         "itemType": "VIRTUAL", "unit": wallet_basket_unit::SERVICE},
+    ],
+}), &format!("wallet-pay-{order_ref}")).await?;
+```
+
+The gateway answers a basket error with 400 and books nothing (`wallet_basket_error_code`: `REQUIRED`, `INVALID`, `TOTAL_MISMATCH`, `TOO_LARGE`). `payments().get` and `operations().get` return the basket on `operation`: `basketItems` (each with `lineNo`), `orderDescription`, `basketItemCount`, `basketDigest` (all null without a basket); lists carry `orderDescription` and `basketItemCount`. The `wallet.payment.*` webhooks carry the basket; above 32 KB only the summary with `basketTruncated: true`.
+
 ### Wallet fee rules
 
 Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`. The SDK's errors still carry no gateway message: the SDK reads it only to recognise this refusal and returns `Error::WalletFeeRequoteRequired` (its `reason()` is `fee_requote_required`); `is_wallet_fee_requote_error(&error)` is true for it and for `WALLET_INTEGRITY_INVALID`. A 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (a bulk payout whose balance does not cover amounts + fees + taxes) is `Error::WalletBulkInsufficientFunds` and keeps its amounts in `details` (`requiredMinor`, `availableMinor`, `shortfallMinor`, `amountMinor`, `feeTotalMinor`, `taxTotalMinor`, `currency`).

@@ -721,6 +721,10 @@ impl WalletPayments<'_> {
     /// Asks the buyer (by wallet number or phone) to pay (`POST /payments/buy`;
     /// key required); approve it with `approve`. A `businessAccountId` in
     /// the body is refused: the creditor is the signing key's wallet terminal.
+    /// `basketItems` is required: what the buyer pays for, line by line (1-200
+    /// items, `WALLET_BASKET_ITEM_REQUIRED` / `WALLET_BASKET_ITEM_OPTIONAL`);
+    /// the item prices add up to `amount`. `orderDescription` (at most 140
+    /// characters) is the order title the buyer sees.
     pub async fn request(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         data(
             self.client,
@@ -751,6 +755,7 @@ impl WalletPayments<'_> {
         .await
     }
     /// Collects with the payment code the buyer shows (`POST /collect`; key required).
+    /// `basketItems` is required, as for `request`.
     pub async fn collect(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         data(
             self.client,
@@ -762,7 +767,8 @@ impl WalletPayments<'_> {
         )
         .await
     }
-    /// `{operation, history}` (`GET /payments/{operationId}`).
+    /// `{operation, history}` (`GET /payments/{operationId}`); `operation`
+    /// carries the basket (`WALLET_BASKET_DETAIL_FIELDS`).
     pub async fn get(&self, operation_id: &str) -> Result<Value> {
         data(
             self.client,
@@ -791,7 +797,9 @@ impl WalletPayments<'_> {
 
 impl WalletQr<'_> {
     /// Creates a QR code (`POST /qr`; key required). Static codes carry no
-    /// amount; dynamic ones require it.
+    /// amount; dynamic ones require it. A `MERCHANT_DYNAMIC` code requires
+    /// `basketItems` (and takes `orderDescription`); the other types refuse a
+    /// basket.
     pub async fn create(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         data(
             self.client,
