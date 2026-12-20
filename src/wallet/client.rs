@@ -113,6 +113,20 @@ sub_facades! {
     WalletQr => qr;
     /// Bulk payouts (maker-checker: the approver is a different key).
     WalletBulkPayouts => bulk_payouts;
+    /// Event rewards: report customer events, read the rewards they earned, export grants.
+    WalletRewards => rewards;
+    /// Promo credit: grant a campaign credit to an end user, list and reverse it.
+    WalletPromoCredits => promo_credits;
+    /// Referrals (invite and earn): referral codes, invites, attaching a referee, funnel and lists.
+    WalletReferrals => referrals;
+    /// Coupons: redeem, the end user's coupons, campaign coupon codes and redemptions.
+    WalletCoupons => coupons;
+    /// Quests: an end user's quests and quest progress.
+    WalletQuests => quests;
+    /// Leaderboards: standings, periods and period standings of a campaign.
+    WalletLeaderboards => leaderboards;
+    /// Campaigns (wallet:campaign:api): templates, versions, status, display, business-funded budget and reports.
+    WalletCampaigns => campaigns;
     /// Merchant-vouched customer session (`/api/v1/wallet/customer-sessions`,
     /// permission `wallet:customer-session:create`). The end user must have
     /// been created with `customerContact`; the code goes to that pinned
@@ -716,6 +730,70 @@ impl WalletTopups<'_> {
         )
         .await
     }
+    /// Starts a top-up by open banking, request-to-pay or shopping loan (method)
+    /// (`POST /topups/method`; key required). Body: `method`, `creditWalletAccountId`, `amount`,
+    /// `currency`; optional `returnUrl`, `bankCode`, `iban`, `accountHolderName`, `buyer`,
+    /// `billingAddress`, `shippingAddress`.
+    pub async fn start_method(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
+        data(
+            self.client,
+            "startMethodTopup",
+            &[],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Shopping-loan top-up: starts the customer's verification (a code is sent)
+    /// (`POST /topups/:operationId/loan/verification`). Body: `identityNumber`, `birthDate`,
+    /// `phone`.
+    pub async fn start_loan_verification(
+        &self,
+        operation_id: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "startLoanTopupVerification",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Shopping-loan top-up: the loan offers after the code
+    /// (`POST /topups/:operationId/loan/offers`). Body: `verificationId`, `code`.
+    pub async fn get_loan_offers(&self, operation_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "getLoanTopupOffers",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Shopping-loan top-up: starts the chosen offer (`POST /topups/:operationId/loan/start`; key
+    /// required). Body: `offerId`.
+    pub async fn start_loan(
+        &self,
+        operation_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "startLoanTopupOffer",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
 }
 
 impl WalletPayments<'_> {
@@ -978,6 +1056,684 @@ impl WalletBulkPayouts<'_> {
             "retryFailedBulkPayout",
             &[batch_id],
             &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+}
+
+impl WalletRewards<'_> {
+    /// Reward event types defined for your program (`GET /reward-event-types`). Filters:
+    /// `programId`.
+    pub async fn list_event_types(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listRewardEventTypes", &[], filters).await
+    }
+    /// Reports a customer event that may earn a reward. The same eventId again earns nothing new
+    /// (replayed: true) (`POST /reward-events`). Body: `programId`, `eventTypeCode`, `eventId`,
+    /// `endUserId`, `occurredAt`; optional `attributes`, `triggeringOperationId`, `deviceRef`,
+    /// `attestation`.
+    pub async fn submit_event(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "submitRewardEvent",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Previews which rewards an event would earn; nothing is written
+    /// (`POST /reward-events/dry-run`). Body: `programId`, `eventTypeCode`, `eventId`, `endUserId`,
+    /// `occurredAt`; optional `attributes`, `triggeringOperationId`, `deviceRef`, `attestation`.
+    pub async fn dry_run_event(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "dryRunRewardEvent",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Sends the verifier attestation of an event whose type is verified by a signed attestation
+    /// (written once) (`POST /reward-events/:rewardEventId/attestation`). Body: `attestation`.
+    pub async fn attest_event(&self, reward_event_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "attestRewardEvent",
+            &[reward_event_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Reported reward events (`GET /reward-events`). Filters: `programId`, `endUserId`, `status`,
+    /// `eventTypeCode`, `limit`.
+    pub async fn list_events(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listRewardEvents", &[], filters).await
+    }
+    /// One reward event (`GET /reward-events/:rewardEventId`).
+    pub async fn get_event(&self, reward_event_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getRewardEvent",
+            &[reward_event_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Cancels a reward event (its pending rewards are not paid)
+    /// (`POST /reward-events/:rewardEventId/cancel`). Optional: `reason` (`Value::Null` sends
+    /// `{}`).
+    pub async fn cancel_event(&self, reward_event_id: &str, request: &Value) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "cancelRewardEvent",
+            &[reward_event_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Rewards earned from events (`GET /reward-awards`). Filters: `campaignId`, `status`,
+    /// `endUserId`, `beneficiaryRole`, `limit`.
+    pub async fn list_awards(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listRewardAwards", &[], filters).await
+    }
+    /// Rewards granted to end users (every source) (`GET /reward-grants`). Filters: `campaignId`,
+    /// `endUserId`, `status`, `sourceKind`, `limit`.
+    pub async fn list_grants(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listRewardGrants", &[], filters).await
+    }
+    /// Granted rewards as export rows (rows, nextCursor) (`GET /reward-grants/export`). Filters:
+    /// `from`, `to`, `campaignId`, `limit`, `cursor`.
+    pub async fn export_grants(&self, filters: &Value) -> Result<Value> {
+        data(self.client, "exportRewardGrants", &[], filters, None, None).await
+    }
+    /// What the end user can earn now (campaigns open to them)
+    /// (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`, `language`
+    /// (`programId` required).
+    pub async fn get_earn_opportunities(
+        &self,
+        end_user_id: &str,
+        filters: &Value,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "getEarnOpportunities",
+            &[end_user_id],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+}
+
+impl WalletPromoCredits<'_> {
+    /// Grants promo credit to an end user from a campaign budget. The same externalRef never grants
+    /// twice (`POST /promo-credits`; key required). Body: `programId`, `campaignId`, `endUserId`,
+    /// `amountMinor`, `reasonCode`, `externalRef`; optional `reasonText`.
+    pub async fn grant(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
+        data(
+            self.client,
+            "grantPromoCredit",
+            &[],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Promo credits (`GET /promo-credits`). Filters: `campaignId`, `endUserId`, `status`, `limit`.
+    pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listPromoCredits", &[], filters).await
+    }
+    /// Reverses a promo credit (`POST /promo-credits/:promoCreditId/reverse`). Optional: `reason`
+    /// (`Value::Null` sends `{}`).
+    pub async fn reverse(&self, promo_credit_id: &str, request: &Value) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "reversePromoCredit",
+            &[promo_credit_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+}
+
+impl WalletReferrals<'_> {
+    /// The end user's referral code; created on first call
+    /// (`POST /end-users/:endUserId/referral-code`).
+    pub async fn get_or_create_code(&self, end_user_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getOrCreateReferralCode",
+            &[end_user_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Sets a custom referral code for the end user (`PUT /end-users/:endUserId/referral-code`).
+    /// Body: `referralCode`; optional `campaignId`.
+    pub async fn set_custom_code(&self, end_user_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "setCustomReferralCode",
+            &[end_user_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// The end user's referral summary (code, invites, rewards)
+    /// (`GET /end-users/:endUserId/referral`). Filters: `language`.
+    pub async fn get_summary(&self, end_user_id: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "getEndUserReferral",
+            &[end_user_id],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Invites a phone number on behalf of the end user
+    /// (`POST /end-users/:endUserId/referral-invites`). Body: `phone`.
+    pub async fn create_invite(&self, end_user_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "createReferralInvite",
+            &[end_user_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// The end user's invites (`GET /end-users/:endUserId/referral-invites`). Filters: `limit`.
+    pub async fn list_invites(&self, end_user_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listReferralInvites", &[end_user_id], filters).await
+    }
+    /// Checks a referral code before sign-up (an invalid code says only valid: false)
+    /// (`GET /referral-codes/:code`). Filters: `programId`, `language` (`programId` required).
+    pub async fn validate_code(&self, code: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "validateReferralCode",
+            &[code],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Attaches a new end user (referee) to the referrer, by code or by referrer id
+    /// (`POST /referrals/attach`). Body: `refereeEndUserId`; optional `referralCode`,
+    /// `referrerEndUserId`, `deviceRef`.
+    pub async fn attach(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "attachReferral",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Referral funnel counts (`GET /referrals/funnel`). Filters: `programId`, `campaignId`,
+    /// `from`, `to`.
+    pub async fn get_funnel(&self, filters: &Value) -> Result<Value> {
+        data(self.client, "getReferralFunnel", &[], filters, None, None).await
+    }
+    /// Referrers ranked by referral count (`GET /referrals/top-referrers`). Filters: `programId`,
+    /// `campaignId`, `from`, `to`, `limit` (`programId` required).
+    pub async fn list_top_referrers(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listTopReferrers", &[], filters).await
+    }
+    /// Referrals (`GET /referrals`). Filters: `programId`, `campaignId`, `status`, `reason`,
+    /// `referrerEndUserId`, `refereeEndUserId`, `from`, `to`, `cursor`, `limit`.
+    pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listReferrals", &[], filters).await
+    }
+    /// One referral (`GET /referrals/:referralId`).
+    pub async fn get(&self, referral_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getReferral",
+            &[referral_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+}
+
+impl WalletCoupons<'_> {
+    /// Redeems a coupon code (or coupon QR) for an end user (`POST /coupons/redeem`; key required).
+    /// Body: `programId`, `endUserId`; optional `couponCode`, `qrPayload`, `channel`, `requestRef`.
+    pub async fn redeem(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
+        data(
+            self.client,
+            "redeemCoupon",
+            &[],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// The end user's coupons (`GET /end-users/:endUserId/coupons`). Filters: `programId`,
+    /// `language` (`programId` required).
+    pub async fn list_for_end_user(
+        &self,
+        end_user_id: &str,
+        filters: &Value,
+    ) -> Result<CursorPage> {
+        page(self.client, "listEndUserCoupons", &[end_user_id], filters).await
+    }
+    /// Adds a coupon code to a coupon campaign (`POST /campaigns/:campaignId/coupon-codes`). Body:
+    /// `code`; optional `maxRedemptions`, `validFrom`, `validUntil`.
+    pub async fn create_code(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "createCouponCode",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Generates a batch of coupon codes. The same key never generates a second batch
+    /// (`POST /campaigns/:campaignId/coupon-codes/generate`; key required). Body: `count`; optional
+    /// `length`, `prefix`, `validFrom`, `validUntil`.
+    pub async fn generate_codes(
+        &self,
+        campaign_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "generateCouponCodes",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// The coupon codes of a campaign (`GET /campaigns/:campaignId/coupon-codes`). Filters:
+    /// `status`, `batchId`, `beforeId`, `limit`.
+    pub async fn list_codes(&self, campaign_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listCouponCodes", &[campaign_id], filters).await
+    }
+    /// Activates or deactivates a coupon code (`POST /coupon-codes/:couponCodeId/status`). Body:
+    /// `status`.
+    pub async fn set_code_status(&self, coupon_code_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "setCouponCodeStatus",
+            &[coupon_code_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// The QR payload of a coupon code (`GET /coupon-codes/:couponCodeId/qr`).
+    pub async fn get_code_qr(&self, coupon_code_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getCouponCodeQr",
+            &[coupon_code_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Coupon redemptions (`GET /coupon-redemptions`). Filters: `campaignId`, `endUserId`,
+    /// `status`, `limit`.
+    pub async fn list_redemptions(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listCouponRedemptions", &[], filters).await
+    }
+}
+
+impl WalletQuests<'_> {
+    /// The end user's quests and their progress (`GET /end-users/:endUserId/quests`). Filters:
+    /// `programId`, `language` (`programId` required).
+    pub async fn list_for_end_user(
+        &self,
+        end_user_id: &str,
+        filters: &Value,
+    ) -> Result<CursorPage> {
+        page(self.client, "listEndUserQuests", &[end_user_id], filters).await
+    }
+    /// Quest progress across end users (`GET /quest-progress`). Filters: `campaignId`, `endUserId`,
+    /// `status`, `limit`.
+    pub async fn list_progress(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listQuestProgress", &[], filters).await
+    }
+}
+
+impl WalletLeaderboards<'_> {
+    /// The leaderboard of a campaign (current period unless periodId)
+    /// (`GET /leaderboards/:campaignId`). Filters: `periodId`, `endUserId`.
+    pub async fn get(&self, campaign_id: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "getLeaderboard",
+            &[campaign_id],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+    /// The leaderboard periods of a campaign (`GET /campaigns/:campaignId/leaderboard-periods`).
+    /// Filters: `limit`.
+    pub async fn list_periods(&self, campaign_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(
+            self.client,
+            "listLeaderboardPeriods",
+            &[campaign_id],
+            filters,
+        )
+        .await
+    }
+    /// The standings of a leaderboard period (afterRank pages)
+    /// (`GET /leaderboard-periods/:periodId/standings`). Filters: `afterRank`, `limit`.
+    pub async fn list_standings(&self, period_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(
+            self.client,
+            "listLeaderboardStandings",
+            &[period_id],
+            filters,
+        )
+        .await
+    }
+}
+
+impl WalletCampaigns<'_> {
+    /// Ready campaign templates (`GET /campaign-templates`).
+    pub async fn list_templates(&self) -> Result<CursorPage> {
+        page(self.client, "listCampaignTemplates", &[], &Value::Null).await
+    }
+    /// Creates a campaign (and its first DRAFT version) from a template
+    /// (`POST /campaign-templates/campaigns`). Body: `templateKey`, `programId`, `name`, `asset`,
+    /// `rewardQuantity`; optional `eventTypeCode`, `minAmountMinor`, `rewardType`, `rewardOptions`,
+    /// `payerType`, `payerAccountRef`, `totalBudgetMinor`, `startsAt`, `endsAt`, `displayMetadata`,
+    /// `refereeRewardQuantity`, `bonusQuantity`, `tierEveryN`.
+    pub async fn create_from_template(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "createCampaignFromTemplate",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Campaigns (`GET /campaigns`). Filters: `programId`, `kind`.
+    pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listCampaigns", &[], filters).await
+    }
+    /// Creates a campaign with its first DRAFT version (`POST /campaigns`). Body: `programId`,
+    /// `name`, `asset`; optional `payerType`, `payerAccountRef`, `accrualTiming`,
+    /// `accrualDelayDays`, `startsAt`, `endsAt`, `stackable`, `priority`, `exclusiveGroup`,
+    /// `perOperationCapMinor`, `minTransactionAmountMinor`, `totalBudgetMinor`, `perUserCapMinor`,
+    /// `displayMetadata`, `ruleSet`, `calculatorType`, `calculatorParams`, `kind`, `rewardForm`,
+    /// `rewardTransferable`, `rewardExpiryDays`, `rewardConfig`, `rewardLimits`,
+    /// `reviewTimeoutHours`, `reviewTimeoutAction`, `budgetAlertPercent`, `paidRewardOnReversal`,
+    /// `rewardType`, `rewardOptions`, `variants`.
+    pub async fn create(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "createCampaign",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// One campaign with its versions (`GET /campaigns/:campaignId`).
+    pub async fn get(&self, campaign_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getCampaign",
+            &[campaign_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Copies a campaign as a new DRAFT (`POST /campaigns/:campaignId/copy`). Optional: `name`,
+    /// `startsAt`, `endsAt` (`Value::Null` sends `{}`).
+    pub async fn copy(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "copyCampaign",
+            &[campaign_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Adds a DRAFT version to a campaign (`POST /campaigns/:campaignId/versions`). Optional:
+    /// `ruleSet`, `calculatorType`, `calculatorParams`, `rewardConfig` (`Value::Null` sends `{}`).
+    pub async fn create_version(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "createCampaignVersion",
+            &[campaign_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Changes a DRAFT version (`PATCH /campaign-versions/:versionId`). Optional: `ruleSet`,
+    /// `calculatorType`, `calculatorParams`, `rewardConfig` (`Value::Null` sends `{}`).
+    pub async fn update_version(&self, version_id: &str, request: &Value) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "updateCampaignVersion",
+            &[version_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Submits a DRAFT version for approval (a different person approves it in the panel)
+    /// (`POST /campaign-versions/:versionId/submit`).
+    pub async fn submit_version(&self, version_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "submitCampaignVersion",
+            &[version_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Pauses or ends a campaign (targetStatus PAUSED or ENDED)
+    /// (`POST /campaigns/:campaignId/status`). Body: `targetStatus`.
+    pub async fn set_status(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "setCampaignStatus",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Replaces what the customer sees (displayMetadata) (`PUT /campaigns/:campaignId/display`).
+    /// Body: `displayMetadata`.
+    pub async fn update_display(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "updateCampaignDisplay",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Changes the reward type, reward options and variants
+    /// (`PUT /campaigns/:campaignId/engagement-settings`). Optional: `rewardType`, `rewardOptions`,
+    /// `variants` (`Value::Null` sends `{}`).
+    pub async fn update_engagement_settings(
+        &self,
+        campaign_id: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        let body = body_or_empty(request);
+        data(
+            self.client,
+            "updateCampaignEngagementSettings",
+            &[campaign_id],
+            &Value::Null,
+            Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Asks the funding business to approve a business-funded campaign with a one-time code
+    /// (answer: masked target) (`POST /campaign-versions/:versionId/sponsor-activation`).
+    pub async fn request_sponsor_activation(&self, version_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "requestSponsorActivation",
+            &[version_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Resends the business approval code (`POST /sponsor-requests/:requestId/resend`).
+    pub async fn resend_sponsor_code(&self, request_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "resendSponsorCode",
+            &[request_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Confirms with the code the business received; the budget is held and the campaign goes live
+    /// (`POST /sponsor-requests/:requestId/confirm`). Body: `code`.
+    pub async fn confirm_sponsor_code(&self, request_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "confirmSponsorCode",
+            &[request_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Cancels a pending business approval (`POST /sponsor-requests/:requestId/cancel`).
+    pub async fn cancel_sponsor_request(&self, request_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "cancelSponsorRequest",
+            &[request_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// The budget held from the business wallet and its usage
+    /// (`GET /campaigns/:campaignId/sponsor-budget`).
+    pub async fn get_sponsor_budget(&self, campaign_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getSponsorBudget",
+            &[campaign_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Raises the business-funded budget to newTotalBudgetMinor
+    /// (`POST /campaigns/:campaignId/sponsor-budget/increase`). Body: `newTotalBudgetMinor`.
+    pub async fn increase_sponsor_budget(
+        &self,
+        campaign_id: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "increaseSponsorBudget",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Lowers the business-funded budget to newTotalBudgetMinor
+    /// (`POST /campaigns/:campaignId/sponsor-budget/decrease`). Body: `newTotalBudgetMinor`.
+    pub async fn decrease_sponsor_budget(
+        &self,
+        campaign_id: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "decreaseSponsorBudget",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Engagement report of a campaign (`GET /campaigns/:campaignId/engagement-report`). Filters:
+    /// `from`, `to`.
+    pub async fn get_engagement_report(&self, campaign_id: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "getCampaignEngagementReport",
+            &[campaign_id],
+            filters,
             None,
             None,
         )

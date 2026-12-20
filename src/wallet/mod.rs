@@ -17,9 +17,10 @@ mod rules;
 mod values;
 
 pub use client::{
-    Wallet, WalletAccounts, WalletBulkPayouts, WalletCorporate, WalletCustomerSessions,
-    WalletDeposits, WalletEndUsers, WalletFees, WalletOperations, WalletPayments, WalletPrograms,
-    WalletQr, WalletQrImage, WalletTopups, WalletTransfers, WalletWithdrawals,
+    Wallet, WalletAccounts, WalletBulkPayouts, WalletCampaigns, WalletCorporate, WalletCoupons,
+    WalletCustomerSessions, WalletDeposits, WalletEndUsers, WalletFees, WalletLeaderboards,
+    WalletOperations, WalletPayments, WalletPrograms, WalletPromoCredits, WalletQr, WalletQrImage,
+    WalletQuests, WalletReferrals, WalletRewards, WalletTopups, WalletTransfers, WalletWithdrawals,
 };
 pub(crate) use customer_tokens::WalletRefreshFlights;
 pub use customer_tokens::{

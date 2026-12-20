@@ -835,6 +835,10 @@ pub const WALLET_ROUTES: &[Route] = &[
                 // `{email}`: pins the code address of the customer session
                 // (requires `externalCustomerId` and `accountType: PERSONAL`).
                 "customerContact",
+                // The code the customer signed up with; your device reference
+                // for referral abuse checks.
+                "referralCode",
+                "deviceRef",
             ],
         ),
     Route::new("listEndUsers", "GET", "/api/v1/wallet/end-users").with_query(&[
@@ -1234,6 +1238,486 @@ pub const WALLET_ROUTES: &[Route] = &[
         "POST",
         "/api/v1/wallet/bulk-payouts/:batchId/retry-failed",
     ),
+    // Event rewards (reads and event reports).
+    Route::new(
+        "listRewardEventTypes",
+        "GET",
+        "/api/v1/wallet/reward-event-types",
+    )
+    .with_query(&["programId"]),
+    Route::new("submitRewardEvent", "POST", "/api/v1/wallet/reward-events").with_body(
+        &[
+            "programId",
+            "eventTypeCode",
+            "eventId",
+            "endUserId",
+            "occurredAt",
+        ],
+        &[
+            "attributes",
+            "triggeringOperationId",
+            "deviceRef",
+            "attestation",
+        ],
+    ),
+    Route::new(
+        "dryRunRewardEvent",
+        "POST",
+        "/api/v1/wallet/reward-events/dry-run",
+    )
+    .with_body(
+        &[
+            "programId",
+            "eventTypeCode",
+            "eventId",
+            "endUserId",
+            "occurredAt",
+        ],
+        &[
+            "attributes",
+            "triggeringOperationId",
+            "deviceRef",
+            "attestation",
+        ],
+    ),
+    Route::new(
+        "attestRewardEvent",
+        "POST",
+        "/api/v1/wallet/reward-events/:rewardEventId/attestation",
+    )
+    .with_body(&["attestation"], &[]),
+    Route::new("listRewardEvents", "GET", "/api/v1/wallet/reward-events").with_query(&[
+        "programId",
+        "endUserId",
+        "status",
+        "eventTypeCode",
+        "limit",
+    ]),
+    Route::new(
+        "getRewardEvent",
+        "GET",
+        "/api/v1/wallet/reward-events/:rewardEventId",
+    ),
+    Route::new(
+        "cancelRewardEvent",
+        "POST",
+        "/api/v1/wallet/reward-events/:rewardEventId/cancel",
+    )
+    .with_body(&[], &["reason"]),
+    Route::new("listRewardAwards", "GET", "/api/v1/wallet/reward-awards").with_query(&[
+        "campaignId",
+        "status",
+        "endUserId",
+        "beneficiaryRole",
+        "limit",
+    ]),
+    Route::new("listRewardGrants", "GET", "/api/v1/wallet/reward-grants").with_query(&[
+        "campaignId",
+        "endUserId",
+        "status",
+        "sourceKind",
+        "limit",
+    ]),
+    Route::new(
+        "exportRewardGrants",
+        "GET",
+        "/api/v1/wallet/reward-grants/export",
+    )
+    .with_query(&["from", "to", "campaignId", "limit", "cursor"]),
+    Route::new(
+        "getEarnOpportunities",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/earn-opportunities",
+    )
+    .with_query(&["programId", "language"])
+    .with_required_query(&["programId"]),
+    // Promo credit, granted from a campaign budget.
+    Route::new("grantPromoCredit", "POST", "/api/v1/wallet/promo-credits")
+        .with_key()
+        .with_body(
+            &[
+                "programId",
+                "campaignId",
+                "endUserId",
+                "amountMinor",
+                "reasonCode",
+                "externalRef",
+            ],
+            &["reasonText"],
+        ),
+    Route::new("listPromoCredits", "GET", "/api/v1/wallet/promo-credits").with_query(&[
+        "campaignId",
+        "endUserId",
+        "status",
+        "limit",
+    ]),
+    Route::new(
+        "reversePromoCredit",
+        "POST",
+        "/api/v1/wallet/promo-credits/:promoCreditId/reverse",
+    )
+    .with_body(&[], &["reason"]),
+    // Referrals (invite and earn).
+    Route::new(
+        "getOrCreateReferralCode",
+        "POST",
+        "/api/v1/wallet/end-users/:endUserId/referral-code",
+    ),
+    Route::new(
+        "setCustomReferralCode",
+        "PUT",
+        "/api/v1/wallet/end-users/:endUserId/referral-code",
+    )
+    .with_body(&["referralCode"], &["campaignId"]),
+    Route::new(
+        "getEndUserReferral",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/referral",
+    )
+    .with_query(&["language"]),
+    Route::new(
+        "createReferralInvite",
+        "POST",
+        "/api/v1/wallet/end-users/:endUserId/referral-invites",
+    )
+    .with_body(&["phone"], &[]),
+    Route::new(
+        "listReferralInvites",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/referral-invites",
+    )
+    .with_query(&["limit"]),
+    Route::new(
+        "validateReferralCode",
+        "GET",
+        "/api/v1/wallet/referral-codes/:code",
+    )
+    .with_query(&["programId", "language"])
+    .with_required_query(&["programId"]),
+    Route::new("attachReferral", "POST", "/api/v1/wallet/referrals/attach").with_body(
+        &["refereeEndUserId"],
+        &["referralCode", "referrerEndUserId", "deviceRef"],
+    ),
+    Route::new(
+        "getReferralFunnel",
+        "GET",
+        "/api/v1/wallet/referrals/funnel",
+    )
+    .with_query(&["programId", "campaignId", "from", "to"]),
+    Route::new(
+        "listTopReferrers",
+        "GET",
+        "/api/v1/wallet/referrals/top-referrers",
+    )
+    .with_query(&["programId", "campaignId", "from", "to", "limit"])
+    .with_required_query(&["programId"]),
+    Route::new("listReferrals", "GET", "/api/v1/wallet/referrals").with_query(&[
+        "programId",
+        "campaignId",
+        "status",
+        "reason",
+        "referrerEndUserId",
+        "refereeEndUserId",
+        "from",
+        "to",
+        "cursor",
+        "limit",
+    ]),
+    Route::new("getReferral", "GET", "/api/v1/wallet/referrals/:referralId"),
+    // Coupons.
+    Route::new("redeemCoupon", "POST", "/api/v1/wallet/coupons/redeem")
+        .with_key()
+        .with_body(
+            &["programId", "endUserId"],
+            &["couponCode", "qrPayload", "channel", "requestRef"],
+        ),
+    Route::new(
+        "listEndUserCoupons",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/coupons",
+    )
+    .with_query(&["programId", "language"])
+    .with_required_query(&["programId"]),
+    Route::new(
+        "createCouponCode",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/coupon-codes",
+    )
+    .with_body(&["code"], &["maxRedemptions", "validFrom", "validUntil"]),
+    Route::new(
+        "generateCouponCodes",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/coupon-codes/generate",
+    )
+    .with_key()
+    .with_body(&["count"], &["length", "prefix", "validFrom", "validUntil"]),
+    Route::new(
+        "listCouponCodes",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/coupon-codes",
+    )
+    .with_query(&["status", "batchId", "beforeId", "limit"]),
+    Route::new(
+        "setCouponCodeStatus",
+        "POST",
+        "/api/v1/wallet/coupon-codes/:couponCodeId/status",
+    )
+    .with_body(&["status"], &[]),
+    Route::new(
+        "getCouponCodeQr",
+        "GET",
+        "/api/v1/wallet/coupon-codes/:couponCodeId/qr",
+    ),
+    Route::new(
+        "listCouponRedemptions",
+        "GET",
+        "/api/v1/wallet/coupon-redemptions",
+    )
+    .with_query(&["campaignId", "endUserId", "status", "limit"]),
+    // Quests.
+    Route::new(
+        "listEndUserQuests",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/quests",
+    )
+    .with_query(&["programId", "language"])
+    .with_required_query(&["programId"]),
+    Route::new("listQuestProgress", "GET", "/api/v1/wallet/quest-progress").with_query(&[
+        "campaignId",
+        "endUserId",
+        "status",
+        "limit",
+    ]),
+    // Leaderboards.
+    Route::new(
+        "getLeaderboard",
+        "GET",
+        "/api/v1/wallet/leaderboards/:campaignId",
+    )
+    .with_query(&["periodId", "endUserId"]),
+    Route::new(
+        "listLeaderboardPeriods",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/leaderboard-periods",
+    )
+    .with_query(&["limit"]),
+    Route::new(
+        "listLeaderboardStandings",
+        "GET",
+        "/api/v1/wallet/leaderboard-periods/:periodId/standings",
+    )
+    .with_query(&["afterRank", "limit"]),
+    // Campaigns through the API (permission `wallet:campaign:api`). Approval
+    // stays in the panel (four eyes); a business-funded budget is confirmed
+    // with the business's one-time code.
+    Route::new(
+        "listCampaignTemplates",
+        "GET",
+        "/api/v1/wallet/campaign-templates",
+    ),
+    Route::new(
+        "createCampaignFromTemplate",
+        "POST",
+        "/api/v1/wallet/campaign-templates/campaigns",
+    )
+    .with_body(
+        &[
+            "templateKey",
+            "programId",
+            "name",
+            "asset",
+            "rewardQuantity",
+        ],
+        &[
+            "eventTypeCode",
+            "minAmountMinor",
+            "rewardType",
+            "rewardOptions",
+            "payerType",
+            "payerAccountRef",
+            "totalBudgetMinor",
+            "startsAt",
+            "endsAt",
+            "displayMetadata",
+            "refereeRewardQuantity",
+            "bonusQuantity",
+            "tierEveryN",
+        ],
+    ),
+    Route::new("listCampaigns", "GET", "/api/v1/wallet/campaigns")
+        .with_query(&["programId", "kind"]),
+    Route::new("createCampaign", "POST", "/api/v1/wallet/campaigns").with_body(
+        &["programId", "name", "asset"],
+        &[
+            "payerType",
+            "payerAccountRef",
+            "accrualTiming",
+            "accrualDelayDays",
+            "startsAt",
+            "endsAt",
+            "stackable",
+            "priority",
+            "exclusiveGroup",
+            "perOperationCapMinor",
+            "minTransactionAmountMinor",
+            "totalBudgetMinor",
+            "perUserCapMinor",
+            "displayMetadata",
+            "ruleSet",
+            "calculatorType",
+            "calculatorParams",
+            "kind",
+            "rewardForm",
+            "rewardTransferable",
+            "rewardExpiryDays",
+            "rewardConfig",
+            "rewardLimits",
+            "reviewTimeoutHours",
+            "reviewTimeoutAction",
+            "budgetAlertPercent",
+            "paidRewardOnReversal",
+            "rewardType",
+            "rewardOptions",
+            "variants",
+        ],
+    ),
+    Route::new("getCampaign", "GET", "/api/v1/wallet/campaigns/:campaignId"),
+    Route::new(
+        "copyCampaign",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/copy",
+    )
+    .with_body(&[], &["name", "startsAt", "endsAt"]),
+    Route::new(
+        "createCampaignVersion",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/versions",
+    )
+    .with_body(
+        &[],
+        &[
+            "ruleSet",
+            "calculatorType",
+            "calculatorParams",
+            "rewardConfig",
+        ],
+    ),
+    Route::new(
+        "updateCampaignVersion",
+        "PATCH",
+        "/api/v1/wallet/campaign-versions/:versionId",
+    )
+    .with_body(
+        &[],
+        &[
+            "ruleSet",
+            "calculatorType",
+            "calculatorParams",
+            "rewardConfig",
+        ],
+    ),
+    Route::new(
+        "submitCampaignVersion",
+        "POST",
+        "/api/v1/wallet/campaign-versions/:versionId/submit",
+    ),
+    Route::new(
+        "setCampaignStatus",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/status",
+    )
+    .with_body(&["targetStatus"], &[]),
+    Route::new(
+        "updateCampaignDisplay",
+        "PUT",
+        "/api/v1/wallet/campaigns/:campaignId/display",
+    )
+    .with_body(&["displayMetadata"], &[]),
+    Route::new(
+        "updateCampaignEngagementSettings",
+        "PUT",
+        "/api/v1/wallet/campaigns/:campaignId/engagement-settings",
+    )
+    .with_body(&[], &["rewardType", "rewardOptions", "variants"]),
+    Route::new(
+        "requestSponsorActivation",
+        "POST",
+        "/api/v1/wallet/campaign-versions/:versionId/sponsor-activation",
+    ),
+    Route::new(
+        "resendSponsorCode",
+        "POST",
+        "/api/v1/wallet/sponsor-requests/:requestId/resend",
+    ),
+    Route::new(
+        "confirmSponsorCode",
+        "POST",
+        "/api/v1/wallet/sponsor-requests/:requestId/confirm",
+    )
+    .with_body(&["code"], &[]),
+    Route::new(
+        "cancelSponsorRequest",
+        "POST",
+        "/api/v1/wallet/sponsor-requests/:requestId/cancel",
+    ),
+    Route::new(
+        "getSponsorBudget",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/sponsor-budget",
+    ),
+    Route::new(
+        "increaseSponsorBudget",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/sponsor-budget/increase",
+    )
+    .with_body(&["newTotalBudgetMinor"], &[]),
+    Route::new(
+        "decreaseSponsorBudget",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/sponsor-budget/decrease",
+    )
+    .with_body(&["newTotalBudgetMinor"], &[]),
+    Route::new(
+        "getCampaignEngagementReport",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/engagement-report",
+    )
+    .with_query(&["from", "to"]),
+    // Top-up by open banking / request-to-pay / shopping loan (method); the
+    // loan steps follow the operation the method top-up returned.
+    Route::new("startMethodTopup", "POST", "/api/v1/wallet/topups/method")
+        .with_key()
+        .with_body(
+            &["method", "creditWalletAccountId", "amount", "currency"],
+            &[
+                "returnUrl",
+                "bankCode",
+                "iban",
+                "accountHolderName",
+                "buyer",
+                "billingAddress",
+                "shippingAddress",
+            ],
+        ),
+    Route::new(
+        "startLoanTopupVerification",
+        "POST",
+        "/api/v1/wallet/topups/:operationId/loan/verification",
+    )
+    .with_body(&["identityNumber", "birthDate", "phone"], &[]),
+    Route::new(
+        "getLoanTopupOffers",
+        "POST",
+        "/api/v1/wallet/topups/:operationId/loan/offers",
+    )
+    .with_body(&["verificationId", "code"], &[]),
+    Route::new(
+        "startLoanTopupOffer",
+        "POST",
+        "/api/v1/wallet/topups/:operationId/loan/start",
+    )
+    .with_key()
+    .with_body(&["offerId"], &[]),
     // Merchant-vouched customer session (permission
     // `wallet:customer-session:create`). No end-user id, identity id, tenant,
     // channel or shop name in the body. `password`: required when the customer
