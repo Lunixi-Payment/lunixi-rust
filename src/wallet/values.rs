@@ -865,6 +865,20 @@ pub const WALLET_ROUTES: &[Route] = &[
     .with_key()
     .with_body(&[], &["reason"]),
     Route::new(
+        "closeEndUser",
+        "POST",
+        "/api/v1/wallet/end-users/:endUserId/close",
+    )
+    .with_key()
+    .with_body(&[], &["reason"]),
+    Route::new(
+        "reopenEndUser",
+        "POST",
+        "/api/v1/wallet/end-users/:endUserId/reopen",
+    )
+    .with_key()
+    .with_body(&[], &["reason", "externalCustomerId"]),
+    Route::new(
         "getBalances",
         "GET",
         "/api/v1/wallet/end-users/:endUserId/balances",
@@ -1126,8 +1140,21 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "otpChannel",
                 "locale",
                 "orderDescription",
+                "couponCode",
+                "pointsToUse",
             ],
         ),
+    // Coupon / points preview at payment: reserves nothing; fees and tax are
+    // not part of it.
+    Route::new(
+        "quotePaymentDiscount",
+        "POST",
+        "/api/v1/wallet/payments/quote",
+    )
+    .with_body(
+        &["amount", "currency"],
+        &["buyerWalletNo", "buyerPhone", "couponCode", "pointsToUse"],
+    ),
     Route::new(
         "approvePayment",
         "POST",
@@ -1142,7 +1169,15 @@ pub const WALLET_ROUTES: &[Route] = &[
         .with_key()
         .with_body(
             &["code", "amount", "currency", "basketItems"],
-            &["orderRef", "paymentPurpose", "locale", "orderDescription"],
+            // No pointsToUse: the customer attaches points to the payment code
+            // in the app (400 WALLET_POINTS_NOT_ACCEPTED).
+            &[
+                "orderRef",
+                "paymentPurpose",
+                "locale",
+                "orderDescription",
+                "couponCode",
+            ],
         ),
     Route::new("getPayment", "GET", "/api/v1/wallet/payments/:operationId"),
     Route::new(
@@ -1244,7 +1279,7 @@ pub const WALLET_ROUTES: &[Route] = &[
         "GET",
         "/api/v1/wallet/reward-event-types",
     )
-    .with_query(&["programId"]),
+    .with_query(&["programId", "status"]),
     Route::new("submitRewardEvent", "POST", "/api/v1/wallet/reward-events").with_body(
         &[
             "programId",
@@ -1331,6 +1366,12 @@ pub const WALLET_ROUTES: &[Route] = &[
     )
     .with_query(&["programId", "language"])
     .with_required_query(&["programId"]),
+    Route::new(
+        "listEndUserRewardHistory",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/reward-history",
+    )
+    .with_query(&["language", "limit", "cursor", "kinds"]),
     // Promo credit, granted from a campaign budget.
     Route::new("grantPromoCredit", "POST", "/api/v1/wallet/promo-credits")
         .with_key()
@@ -1357,6 +1398,63 @@ pub const WALLET_ROUTES: &[Route] = &[
         "/api/v1/wallet/promo-credits/:promoCreditId/reverse",
     )
     .with_body(&[], &["reason"]),
+    // Unified reward ledger: every reward type in one stream; types comma-separated.
+    Route::new(
+        "exportRewardLedger",
+        "GET",
+        "/api/v1/wallet/reward-ledger/export",
+    )
+    .with_query(&[
+        "from",
+        "to",
+        "campaignId",
+        "endUserId",
+        "types",
+        "limit",
+        "cursor",
+    ]),
+    // Customer groups (segments): lists, members, bulk add / remove on a manual group.
+    Route::new("listSegments", "GET", "/api/v1/wallet/segments").with_query(&["programId"]),
+    Route::new(
+        "listSegmentMembers",
+        "GET",
+        "/api/v1/wallet/segments/:segmentId/members",
+    )
+    .with_query(&["limit", "cursor"]),
+    Route::new(
+        "addSegmentMembers",
+        "POST",
+        "/api/v1/wallet/segments/:segmentId/members",
+    )
+    .with_key()
+    .with_body(&["endUserIds", "reason"], &[]),
+    Route::new(
+        "removeSegmentMembers",
+        "POST",
+        "/api/v1/wallet/segments/:segmentId/members/remove",
+    )
+    .with_key()
+    .with_body(&["endUserIds", "reason"], &[]),
+    // Loyalty: summary (points, expiring points, tier, badges), points ledger, redeem.
+    Route::new(
+        "getLoyaltySummary",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/loyalty",
+    )
+    .with_query(&["loyaltyProgramId", "expiringWithinDays"]),
+    Route::new(
+        "listLoyaltyLedger",
+        "GET",
+        "/api/v1/wallet/end-users/:endUserId/loyalty/ledger",
+    )
+    .with_query(&["loyaltyProgramId", "limit", "cursor"]),
+    Route::new(
+        "redeemLoyaltyPoints",
+        "POST",
+        "/api/v1/wallet/end-users/:endUserId/loyalty/redeem",
+    )
+    .with_key()
+    .with_body(&["loyaltyProgramId", "walletAccountId", "points"], &[]),
     // Referrals (invite and earn).
     Route::new(
         "getOrCreateReferralCode",
@@ -1380,7 +1478,7 @@ pub const WALLET_ROUTES: &[Route] = &[
         "POST",
         "/api/v1/wallet/end-users/:endUserId/referral-invites",
     )
-    .with_body(&["phone"], &[]),
+    .with_body(&["phone"], &["sendSms", "language"]),
     Route::new(
         "listReferralInvites",
         "GET",
@@ -1628,6 +1726,11 @@ pub const WALLET_ROUTES: &[Route] = &[
     )
     .with_body(&["targetStatus"], &[]),
     Route::new(
+        "resumeCampaign",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/resume",
+    ),
+    Route::new(
         "updateCampaignDisplay",
         "PUT",
         "/api/v1/wallet/campaigns/:campaignId/display",
@@ -1639,6 +1742,12 @@ pub const WALLET_ROUTES: &[Route] = &[
         "/api/v1/wallet/campaigns/:campaignId/engagement-settings",
     )
     .with_body(&[], &["rewardType", "rewardOptions", "variants"]),
+    Route::new(
+        "updateCampaignCouponPaymentSettings",
+        "PUT",
+        "/api/v1/wallet/campaigns/:campaignId/coupon-payment",
+    )
+    .with_body(&["usableAtPayment"], &["minPaymentAmountMinor"]),
     Route::new(
         "requestSponsorActivation",
         "POST",
@@ -1683,6 +1792,50 @@ pub const WALLET_ROUTES: &[Route] = &[
         "/api/v1/wallet/campaigns/:campaignId/engagement-report",
     )
     .with_query(&["from", "to"]),
+    // Budget change of a live campaign you fund yourself (not
+    // business-funded); another person approves it in the panel.
+    Route::new(
+        "requestCampaignBudgetChange",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/budget-changes",
+    )
+    .with_body(&["newBudgetMinor", "reason"], &[]),
+    Route::new(
+        "listCampaignBudgetChanges",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/budget-changes",
+    )
+    .with_query(&["status", "limit"]),
+    // Campaign announcement: sent once when the campaign first goes live;
+    // changeable only before that.
+    Route::new(
+        "getCampaignAnnouncement",
+        "GET",
+        "/api/v1/wallet/campaigns/:campaignId/announcement",
+    ),
+    Route::new(
+        "setCampaignAnnouncement",
+        "PUT",
+        "/api/v1/wallet/campaigns/:campaignId/announcement",
+    )
+    .with_body(
+        &["channels", "audience", "title", "body"],
+        &["segmentId", "sendAt"],
+    ),
+    Route::new(
+        "removeCampaignAnnouncement",
+        "DELETE",
+        "/api/v1/wallet/campaigns/:campaignId/announcement",
+    ),
+    Route::new(
+        "previewCampaignAnnouncement",
+        "POST",
+        "/api/v1/wallet/campaigns/:campaignId/announcement/preview",
+    )
+    .with_body(
+        &["channels", "audience", "title", "body"],
+        &["segmentId", "sendAt"],
+    ),
     // Top-up by open banking / request-to-pay / shopping loan (method); the
     // loan steps follow the operation the method top-up returned.
     Route::new("startMethodTopup", "POST", "/api/v1/wallet/topups/method")

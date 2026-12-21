@@ -117,6 +117,10 @@ sub_facades! {
     WalletRewards => rewards;
     /// Promo credit: grant a campaign credit to an end user, list and reverse it.
     WalletPromoCredits => promo_credits;
+    /// Customer groups (segments): lists, members, bulk add / remove on a manually managed group.
+    WalletSegments => segments;
+    /// Loyalty of an end user: summary (points, expiring points, tier, badges), points ledger, redeem.
+    WalletLoyalty => loyalty;
     /// Referrals (invite and earn): referral codes, invites, attaching a referee, funnel and lists.
     WalletReferrals => referrals;
     /// Coupons: redeem, the end user's coupons, campaign coupon codes and redemptions.
@@ -247,6 +251,49 @@ impl WalletEndUsers<'_> {
         data(
             self.client,
             "freezeEndUser",
+            &[end_user_id],
+            &Value::Null,
+            Some(&body),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Closes an end user (`POST /end-users/{endUserId}/close`; key required). Every balance must
+    /// be zero (409 `WALLET_BALANCE_NOT_ZERO`) and nothing may be pending (409
+    /// `WALLET_ENDUSER_PENDING_OPERATIONS`); pending rewards are taken back.
+    pub async fn close(
+        &self,
+        end_user_id: &str,
+        reason: Option<&str>,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        let body = json!({ "reason": reason });
+        data(
+            self.client,
+            "closeEndUser",
+            &[end_user_id],
+            &Value::Null,
+            Some(&body),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Reopens a CLOSED end user, a returning customer (`POST /end-users/{endUserId}/reopen`; key
+    /// required). `external_customer_id` links the customer's new number at your business (kept
+    /// when `None`); when another end user has it the gateway answers 409 `WALLET_ENDUSER_EXISTS`
+    /// ([`Error::Api`](crate::Error::Api) keeps only the code; find that end user with
+    /// `get_by_external_id`).
+    pub async fn reopen(
+        &self,
+        end_user_id: &str,
+        reason: Option<&str>,
+        external_customer_id: Option<&str>,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        let body = json!({ "reason": reason, "externalCustomerId": external_customer_id });
+        data(
+            self.client,
+            "reopenEndUser",
             &[end_user_id],
             &Value::Null,
             Some(&body),
@@ -803,7 +850,11 @@ impl WalletPayments<'_> {
     /// `basketItems` is required: what the buyer pays for, line by line (1-200
     /// items, `WALLET_BASKET_ITEM_REQUIRED` / `WALLET_BASKET_ITEM_OPTIONAL`);
     /// the item prices add up to `amount`. `orderDescription` (at most 140
-    /// characters) is the order title the buyer sees.
+    /// characters) is the order title the buyer sees. Optional `couponCode`
+    /// and `pointsToUse` (positive integer string) apply a coupon and loyalty
+    /// points at payment; the answer adds `discountTotal`, `customerCharge`
+    /// (taken from the buyer's balance) and `discounts`. The business receives
+    /// the full `amount`.
     pub async fn request(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         data(
             self.client,
@@ -812,6 +863,22 @@ impl WalletPayments<'_> {
             &Value::Null,
             Some(request),
             Some(idempotency_key),
+        )
+        .await
+    }
+    /// Coupon / points preview at payment (`POST /payments/quote`): coupon
+    /// discount, points used and their value, remaining amount and the most
+    /// points usable. Body: `amount`, `currency`; optional `buyerWalletNo`,
+    /// `buyerPhone`, `couponCode`, `pointsToUse` (omit it to read only
+    /// `maxUsablePoints`). Reserves nothing; fees and tax are not part of it.
+    pub async fn quote(&self, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "quotePaymentDiscount",
+            &[],
+            &Value::Null,
+            Some(request),
+            None,
         )
         .await
     }
@@ -834,7 +901,11 @@ impl WalletPayments<'_> {
         .await
     }
     /// Collects with the payment code the buyer shows (`POST /collect`; key required).
-    /// `basketItems` is required, as for `request`.
+    /// `basketItems` is required, as for `request`. Optional `couponCode`
+    /// applies a coupon at payment; points are chosen by the customer when
+    /// creating the code (`pointsToUse` here is refused, 400
+    /// `WALLET_POINTS_NOT_ACCEPTED`). The answer carries `discountTotal`,
+    /// `customerCharge` and `discounts`.
     pub async fn collect(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         data(
             self.client,
@@ -847,7 +918,8 @@ impl WalletPayments<'_> {
         .await
     }
     /// `{operation, history}` (`GET /payments/{operationId}`); `operation`
-    /// carries the basket (`WALLET_BASKET_DETAIL_FIELDS`).
+    /// carries the basket (`WALLET_BASKET_DETAIL_FIELDS`) and the coupon /
+    /// points discount (`discountAmount`, `discounts`).
     pub async fn get(&self, operation_id: &str) -> Result<Value> {
         data(
             self.client,
@@ -1065,7 +1137,8 @@ impl WalletBulkPayouts<'_> {
 
 impl WalletRewards<'_> {
     /// Reward event types defined for your program (`GET /reward-event-types`). Filters:
-    /// `programId`.
+    /// `programId`, `status` (`ACTIVE`, `DISABLED`, `ARCHIVED`; all, archived included, when
+    /// omitted).
     pub async fn list_event_types(&self, filters: &Value) -> Result<CursorPage> {
         page(self.client, "listRewardEventTypes", &[], filters).await
     }
@@ -1158,6 +1231,14 @@ impl WalletRewards<'_> {
     pub async fn export_grants(&self, filters: &Value) -> Result<Value> {
         data(self.client, "exportRewardGrants", &[], filters, None, None).await
     }
+    /// The unified reward ledger: every reward type (cashback, event, referral, promo credit,
+    /// coupon, quest, leaderboard, badge) in one stream, oldest first, as rows and nextCursor;
+    /// amounts are minor-unit strings (`GET /reward-ledger/export`). Filters: `from`, `to` (window
+    /// at most 366 days), `campaignId`, `endUserId`, `types` (comma-separated, e.g.
+    /// `CASHBACK,BADGE`), `limit` (1-1000), `cursor`. Permission `wallet:report:read`.
+    pub async fn export_ledger(&self, filters: &Value) -> Result<Value> {
+        data(self.client, "exportRewardLedger", &[], filters, None, None).await
+    }
     /// What the end user can earn now (campaigns open to them)
     /// (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`, `language`
     /// (`programId` required).
@@ -1173,6 +1254,19 @@ impl WalletRewards<'_> {
             filters,
             None,
             None,
+        )
+        .await
+    }
+    /// The end user's reward movements (cashback, event reward, referral, promo credit, coupon,
+    /// quest, leaderboard), newest first (`GET /end-users/:endUserId/reward-history`). Filters:
+    /// `language`, `limit` (1-100), `cursor`, `kinds` (comma-separated, e.g.
+    /// `CASHBACK,EVENT,REFERRAL`; at most 10). Permission `wallet:enduser:read`.
+    pub async fn list_history(&self, end_user_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(
+            self.client,
+            "listEndUserRewardHistory",
+            &[end_user_id],
+            filters,
         )
         .await
     }
@@ -1213,6 +1307,98 @@ impl WalletPromoCredits<'_> {
     }
 }
 
+impl WalletSegments<'_> {
+    /// Customer groups (`GET /segments`). Filter: `programId`.
+    pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listSegments", &[], filters).await
+    }
+    /// Members of a group, cursor paged (`GET /segments/:segmentId/members`). Filters: `limit`
+    /// (1-200), `cursor`.
+    pub async fn list_members(&self, segment_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listSegmentMembers", &[segment_id], filters).await
+    }
+    /// Adds customers to a manually managed group (`POST /segments/:segmentId/members`; key
+    /// required). Body: `endUserIds` (1-1000), `reason` (3-400 characters). Row results `ADDED`,
+    /// `ALREADY_MEMBER`, `NOT_FOUND`.
+    pub async fn add_members(
+        &self,
+        segment_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "addSegmentMembers",
+            &[segment_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Removes customers from a manually managed group
+    /// (`POST /segments/:segmentId/members/remove`; key required). Body: `endUserIds` (1-1000),
+    /// `reason`. Row results `REMOVED`, `NOT_MEMBER`.
+    pub async fn remove_members(
+        &self,
+        segment_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "removeSegmentMembers",
+            &[segment_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+}
+
+impl WalletLoyalty<'_> {
+    /// Points balance per loyalty program with the points expiring soon, tier with `nextTier`,
+    /// and badges (`GET /end-users/:endUserId/loyalty`). Filters: `loyaltyProgramId`,
+    /// `expiringWithinDays` (1-366, default 30).
+    pub async fn get_summary(&self, end_user_id: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "getLoyaltySummary",
+            &[end_user_id],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Points movements, newest first (`GET /end-users/:endUserId/loyalty/ledger`). Filters:
+    /// `loyaltyProgramId` (required when there are several loyalty programs), `limit` (1-200),
+    /// `cursor`.
+    pub async fn list_ledger(&self, end_user_id: &str, filters: &Value) -> Result<CursorPage> {
+        page(self.client, "listLoyaltyLedger", &[end_user_id], filters).await
+    }
+    /// Converts points into balance on the customer's own wallet account, at the program's rate
+    /// (`POST /end-users/:endUserId/loyalty/redeem`; key required). Body: `loyaltyProgramId`,
+    /// `walletAccountId`, `points` (positive integer string).
+    pub async fn redeem(
+        &self,
+        end_user_id: &str,
+        request: &Value,
+        idempotency_key: &str,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "redeemLoyaltyPoints",
+            &[end_user_id],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+}
+
 impl WalletReferrals<'_> {
     /// The end user's referral code; created on first call
     /// (`POST /end-users/:endUserId/referral-code`).
@@ -1241,7 +1427,8 @@ impl WalletReferrals<'_> {
         .await
     }
     /// The end user's referral summary (code, invites, rewards)
-    /// (`GET /end-users/:endUserId/referral`). Filters: `language`.
+    /// (`GET /end-users/:endUserId/referral`). `rewardAvailable`: the referral campaign is live
+    /// and its budget is not used up. Filters: `language`.
     pub async fn get_summary(&self, end_user_id: &str, filters: &Value) -> Result<Value> {
         data(
             self.client,
@@ -1254,7 +1441,10 @@ impl WalletReferrals<'_> {
         .await
     }
     /// Invites a phone number on behalf of the end user
-    /// (`POST /end-users/:endUserId/referral-invites`). Body: `phone`.
+    /// (`POST /end-users/:endUserId/referral-invites`). Body: `phone`; optional `sendSms` (`true`:
+    /// Lunixi sends the invite SMS with the SMS provider your business set up in the panel; without
+    /// one, 422 and no invite is recorded) and `language`. The answer carries `invite` and
+    /// `smsStatus` (`null` without `sendSms`, else `QUEUED`).
     pub async fn create_invite(&self, end_user_id: &str, request: &Value) -> Result<Value> {
         data(
             self.client,
@@ -1597,6 +1787,19 @@ impl WalletCampaigns<'_> {
         )
         .await
     }
+    /// Resumes a paused campaign on its approved version (`POST /campaigns/:campaignId/resume`);
+    /// not a new go-live. 409 `WALLET_CAMPAIGN_ENDS_AT_PASSED` / `WALLET_CAMPAIGN_BUDGET_EXHAUSTED`.
+    pub async fn resume(&self, campaign_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "resumeCampaign",
+            &[campaign_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
     /// Replaces what the customer sees (displayMetadata) (`PUT /campaigns/:campaignId/display`).
     /// Body: `displayMetadata`.
     pub async fn update_display(&self, campaign_id: &str, request: &Value) -> Result<Value> {
@@ -1625,6 +1828,25 @@ impl WalletCampaigns<'_> {
             &[campaign_id],
             &Value::Null,
             Some(&body),
+            None,
+        )
+        .await
+    }
+    /// Payment-time use of a coupon campaign's coupons, also on a live campaign
+    /// (`PUT /campaigns/:campaignId/coupon-payment`). Body: `usableAtPayment` (bool); optional
+    /// `minPaymentAmountMinor` (positive integer string, only when on). Turning it on needs a cash
+    /// reward and a named payer account.
+    pub async fn update_coupon_payment_settings(
+        &self,
+        campaign_id: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        data(
+            self.client,
+            "updateCampaignCouponPaymentSettings",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
             None,
         )
         .await
@@ -1735,6 +1957,96 @@ impl WalletCampaigns<'_> {
             &[campaign_id],
             filters,
             None,
+            None,
+        )
+        .await
+    }
+    /// Requests a new total budget for a live campaign you fund yourself (not
+    /// business-funded); another authorised person approves it in the panel
+    /// (`POST /campaigns/:campaignId/budget-changes`). Body: `newBudgetMinor`
+    /// (positive integer string, not below spent + reserved), `reason` (3-400
+    /// characters). Returns `change`.
+    pub async fn request_budget_change(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "requestCampaignBudgetChange",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Budget change requests of a campaign and their decisions, newest
+    /// first, as `changes` (`GET /campaigns/:campaignId/budget-changes`).
+    /// Filters: `status` (`PENDING`, `APPLIED`, `REJECTED`, `CANCELLED`),
+    /// `limit` (1-100, default 20).
+    pub async fn list_budget_changes(&self, campaign_id: &str, filters: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "listCampaignBudgetChanges",
+            &[campaign_id],
+            filters,
+            None,
+            None,
+        )
+        .await
+    }
+    /// The campaign announcement: `announcement` (null without one) and
+    /// `editable` (`GET /campaigns/:campaignId/announcement`).
+    pub async fn get_announcement(&self, campaign_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "getCampaignAnnouncement",
+            &[campaign_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// Saves the announcement sent once when the campaign first goes live;
+    /// only before that (`PUT /campaigns/:campaignId/announcement`). Body:
+    /// `channels` (1-3 of `IN_APP`, `EMAIL`, `SMS`), `audience`
+    /// (`CAMPAIGN_ELIGIBLE` or `SEGMENT`), `segmentId` (required with
+    /// `SEGMENT`), `title` (1-160, one line), `body` (1-4000; at most 320 with
+    /// `SMS`), optional `sendAt` (ISO 8601 with a time zone; sent at the later
+    /// of first go-live and `sendAt`).
+    pub async fn set_announcement(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "setCampaignAnnouncement",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Removes the announcement; only before the campaign first goes live
+    /// (`DELETE /campaigns/:campaignId/announcement`).
+    pub async fn remove_announcement(&self, campaign_id: &str) -> Result<Value> {
+        data(
+            self.client,
+            "removeCampaignAnnouncement",
+            &[campaign_id],
+            &Value::Null,
+            None,
+            None,
+        )
+        .await
+    }
+    /// How many consenting customers the announcement would reach now:
+    /// `recipients`, `byChannel`, `scanned`, `capped`. Same body as
+    /// `set_announcement`; saves nothing
+    /// (`POST /campaigns/:campaignId/announcement/preview`).
+    pub async fn preview_announcement(&self, campaign_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "previewCampaignAnnouncement",
+            &[campaign_id],
+            &Value::Null,
+            Some(request),
             None,
         )
         .await
