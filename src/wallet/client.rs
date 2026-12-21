@@ -1240,8 +1240,8 @@ impl WalletRewards<'_> {
         data(self.client, "exportRewardLedger", &[], filters, None, None).await
     }
     /// What the end user can earn now (campaigns open to them)
-    /// (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`, `language`
-    /// (`programId` required).
+    /// (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`, `language`,
+    /// `merchantId` (only campaigns at this business) (`programId` required).
     pub async fn get_earn_opportunities(
         &self,
         end_user_id: &str,

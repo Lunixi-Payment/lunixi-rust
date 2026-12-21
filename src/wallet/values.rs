@@ -1364,7 +1364,7 @@ pub const WALLET_ROUTES: &[Route] = &[
         "GET",
         "/api/v1/wallet/end-users/:endUserId/earn-opportunities",
     )
-    .with_query(&["programId", "language"])
+    .with_query(&["programId", "language", "merchantId"])
     .with_required_query(&["programId"]),
     Route::new(
         "listEndUserRewardHistory",
@@ -1642,8 +1642,11 @@ pub const WALLET_ROUTES: &[Route] = &[
             "tierEveryN",
         ],
     ),
-    Route::new("listCampaigns", "GET", "/api/v1/wallet/campaigns")
-        .with_query(&["programId", "kind"]),
+    Route::new("listCampaigns", "GET", "/api/v1/wallet/campaigns").with_query(&[
+        "programId",
+        "kind",
+        "merchantId",
+    ]),
     Route::new("createCampaign", "POST", "/api/v1/wallet/campaigns").with_body(
         &["programId", "name", "asset"],
         &[
@@ -1677,6 +1680,7 @@ pub const WALLET_ROUTES: &[Route] = &[
             "rewardType",
             "rewardOptions",
             "variants",
+            "ownerMerchantId",
         ],
     ),
     Route::new("getCampaign", "GET", "/api/v1/wallet/campaigns/:campaignId"),
