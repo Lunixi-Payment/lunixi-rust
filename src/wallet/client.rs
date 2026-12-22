@@ -2,7 +2,9 @@
 
 use super::customer_tokens::WalletCustomerTokenStore;
 use super::portal::WalletPortal;
-use super::rules::{apply_rules, checked_query, customer_contact, end_user_ip, wallet_route_rules};
+use super::rules::{
+    apply_rules, checked_query, customer_contact, end_user_ip, end_user_phone, wallet_route_rules,
+};
 use super::values::{
     WALLET_AMOUNT_FIELDS, WALLET_AMOUNT_MAX_DIGITS, WALLET_NESTED_FIELDS, WALLET_ROUTES,
     wallet_qr_image_format,
@@ -193,6 +195,9 @@ impl WalletPrograms<'_> {
 
 impl WalletEndUsers<'_> {
     /// Creates an end user and their default wallet (`POST /end-users`; key required).
+    /// `phone` is required for PERSONAL. A BUSINESS end user may be opened
+    /// without it; then `externalCustomerId` is required, `phoneMasked` is
+    /// `null` and the wallet cannot be found by phone.
     pub async fn create(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
         let body = Some(request);
         data(
@@ -585,6 +590,43 @@ impl WalletTransfers<'_> {
         )
         .await
     }
+    /// Sends the code of a wallet-to-wallet transfer again
+    /// (`POST /transfers/w2w/{operationId}/otp/resend`; no key). Body:
+    /// `endUserId`; optional `otpDestination` (the first send's) and `locale`.
+    /// Only for a transfer started with the merchant API that is still waiting
+    /// for the code; the channel and the destination stay as on the first
+    /// send. Refused before `resendAvailableAt` and after the most sends; the
+    /// previous code stops working.
+    pub async fn resend_w2w_otp(&self, operation_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "resendW2WOtp",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
+    /// Cancels a wallet-to-wallet transfer
+    /// (`POST /transfers/w2w/{operationId}/cancel`; no key). Body: `endUserId`.
+    /// Only for a transfer started with the merchant API that is not completed
+    /// (`INITIALIZED`, `CHALLENGED`); a completed or held one is refused
+    /// (`WALLET_OPERATION_STATE_INVALID`). The transfer becomes `FAILED`
+    /// (`failureCode` `WALLET_TRANSFER_CANCELLED`), the reserved limit is
+    /// released and `wallet.transfer.failed` is sent; no money moves. A repeat
+    /// returns the same answer: `operationId`, `status`, `failureCode`.
+    pub async fn cancel_w2w(&self, operation_id: &str, request: &Value) -> Result<Value> {
+        data(
+            self.client,
+            "cancelW2W",
+            &[operation_id],
+            &Value::Null,
+            Some(request),
+            None,
+        )
+        .await
+    }
     /// Quotes a transfer to an IBAN (`POST /transfers/w2iban/quote`).
     pub async fn quote_w2_iban(&self, request: &Value) -> Result<Value> {
         data(
@@ -686,7 +728,10 @@ impl WalletWithdrawals<'_> {
 impl WalletOperations<'_> {
     /// Operations (`endUserId`, `walletAccountId`, `status`, `operationType`,
     /// `destinationWalletAccountId`, `participantWalletAccountId` (source OR destination
-    /// account, one cursor), `limit`, `cursor`).
+    /// account, one cursor), `createdFrom` (inclusive) / `createdTo` (exclusive)
+    /// ISO 8601, `orderRefPrefix` (case-sensitive, at most 128), `idempotencyKey`
+    /// (the exact key of the request that opened the operation; an empty list:
+    /// none yet, the request may still be running), `limit`, `cursor`).
     pub async fn list(&self, filters: &Value) -> Result<CursorPage> {
         page(self.client, "listOperations", &[], filters).await
     }
@@ -859,6 +904,25 @@ impl WalletPayments<'_> {
         data(
             self.client,
             "requestPayment",
+            &[],
+            &Value::Null,
+            Some(request),
+            Some(idempotency_key),
+        )
+        .await
+    }
+    /// Platform payment (`POST /payments/platform/buy`; key required; key
+    /// permission `wallet:payment:platform`): the buyer pays any business
+    /// wallet of the program, named by the business's own customer id
+    /// (`businessExternalCustomerId`, required). The buyer is
+    /// `buyerExternalCustomerId`, `buyerWalletNo` or `buyerPhone`. Same body as
+    /// `request` without `cashierRef` (400); same answer. Approve with
+    /// `approve`; with this permission `refund` works only on payments started
+    /// here.
+    pub async fn platform_buy(&self, request: &Value, idempotency_key: &str) -> Result<Value> {
+        data(
+            self.client,
+            "requestPlatformPayment",
             &[],
             &Value::Null,
             Some(request),
@@ -2233,6 +2297,9 @@ fn check_body(route: &Route, body: &Value) -> Result<Value> {
     if let Some(contact) = plain.get("customerContact") {
         let contact = customer_contact(&plain, contact)?;
         plain.insert("customerContact".to_owned(), contact);
+    }
+    if route.name == "createEndUser" {
+        end_user_phone(&plain)?;
     }
     if let Some((_, list, fields)) = WALLET_NESTED_FIELDS
         .iter()

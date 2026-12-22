@@ -821,11 +821,14 @@ pub const WALLET_ROUTES: &[Route] = &[
     )
     .with_body(&[], &["collectionEndUserId", "reason", "expectedVersion"]),
     // End users
+    // phone: required for PERSONAL; a BUSINESS end user without it needs
+    // externalCustomerId.
     Route::new("createEndUser", "POST", "/api/v1/wallet/end-users")
         .with_key()
         .with_body(
-            &["programId", "accountType", "phone"],
+            &["programId", "accountType"],
             &[
+                "phone",
                 "externalCustomerId",
                 "kycRef",
                 "kycLevelCache",
@@ -1024,6 +1027,22 @@ pub const WALLET_ROUTES: &[Route] = &[
     )
     .with_key()
     .with_body(COMPLETE, COMPLETE_OPTIONAL),
+    // Sends the code again: merchant-API transfers waiting for the code only;
+    // no key.
+    Route::new(
+        "resendW2WOtp",
+        "POST",
+        "/api/v1/wallet/transfers/w2w/:operationId/otp/resend",
+    )
+    .with_body(&["endUserId"], &["otpDestination", "locale"]),
+    // Cancels a merchant-API transfer that is not completed (FAILED,
+    // WALLET_TRANSFER_CANCELLED); no key.
+    Route::new(
+        "cancelW2W",
+        "POST",
+        "/api/v1/wallet/transfers/w2w/:operationId/cancel",
+    )
+    .with_body(&["endUserId"], &[]),
     // Transfers to an IBAN
     Route::new(
         "quoteW2Iban",
@@ -1075,6 +1094,10 @@ pub const WALLET_ROUTES: &[Route] = &[
         "operationType",
         "destinationWalletAccountId",
         "participantWalletAccountId",
+        "createdFrom",
+        "createdTo",
+        "orderRefPrefix",
+        "idempotencyKey",
         "limit",
         "cursor",
     ]),
@@ -1144,6 +1167,35 @@ pub const WALLET_ROUTES: &[Route] = &[
                 "pointsToUse",
             ],
         ),
+    // Platform payment (wallet:payment:platform): no cashierRef, no
+    // businessAccountId.
+    Route::new(
+        "requestPlatformPayment",
+        "POST",
+        "/api/v1/wallet/payments/platform/buy",
+    )
+    .with_key()
+    .with_body(
+        &[
+            "amount",
+            "currency",
+            "paymentPurpose",
+            "basketItems",
+            "businessExternalCustomerId",
+        ],
+        &[
+            "buyerWalletNo",
+            "buyerPhone",
+            "buyerExternalCustomerId",
+            "orderRef",
+            "otpDestination",
+            "otpChannel",
+            "locale",
+            "orderDescription",
+            "couponCode",
+            "pointsToUse",
+        ],
+    ),
     // Coupon / points preview at payment: reserves nothing; fees and tax are
     // not part of it.
     Route::new(

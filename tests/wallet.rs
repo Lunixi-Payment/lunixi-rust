@@ -32,7 +32,7 @@ fn transfer() -> Value {
 
 #[test]
 fn route_table_lookup() {
-    assert_eq!(WALLET_ROUTES.len(), 148);
+    assert_eq!(WALLET_ROUTES.len(), 151);
     let route = wallet_route("completeW2W").unwrap();
     assert_eq!(route.method, "POST");
     assert!(route.idempotency_key);
@@ -56,6 +56,58 @@ async fn initiate_sends_the_checked_body_signed_with_the_key() {
     assert_eq!(seen[0].path, "/api/v1/wallet/transfers/w2w");
     assert_eq!(seen[0].headers["idempotency-key"], KEY);
     assert_eq!(seen[0].body()["amount"], "12550");
+}
+
+#[tokio::test]
+async fn business_end_user_without_phone_cancel_and_operation_lookup() {
+    let (_server, client, seen) = recording_gateway(ok, 0).await;
+    let wallet = client.wallet();
+    let business =
+        json!({"programId": "pr_1", "accountType": "BUSINESS", "externalCustomerId": "biz-1"});
+    wallet.end_users().create(&business, KEY).await.unwrap();
+    wallet
+        .transfers()
+        .cancel_w2w("op_1", &json!({"endUserId": "eu_1"}))
+        .await
+        .unwrap();
+    wallet
+        .operations()
+        .list(&json!({
+            "createdFrom": "2026-12-22T00:00:00Z",
+            "orderRefPrefix": "TABLE-12-",
+            "idempotencyKey": "ord-1",
+        }))
+        .await
+        .unwrap();
+    for refused in [
+        json!({"programId": "pr_1", "accountType": "PERSONAL", "externalCustomerId": "cust-1"}),
+        json!({"programId": "pr_1", "accountType": "BUSINESS"}),
+    ] {
+        let result = wallet.end_users().create(&refused, KEY).await;
+        assert!(matches!(result, Err(Error::Invalid(_))), "{refused}");
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].body(), business);
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path, "/api/v1/wallet/transfers/w2w/op_1/cancel");
+    assert!(!seen[1].headers.contains_key("idempotency-key"));
+    assert_eq!(seen[1].body(), json!({"endUserId": "eu_1"}));
+    assert!(
+        seen[2].path.contains("createdFrom=2026-12-22T00"),
+        "{}",
+        seen[2].path
+    );
+    assert!(
+        seen[2].path.contains("orderRefPrefix=TABLE-12-"),
+        "{}",
+        seen[2].path
+    );
+    assert!(
+        seen[2].path.contains("idempotencyKey=ord-1"),
+        "{}",
+        seen[2].path
+    );
 }
 
 #[tokio::test]

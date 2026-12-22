@@ -595,6 +595,30 @@ pub(crate) fn checked_query(
     Ok(pairs)
 }
 
+/// `phone` of create end user is required for PERSONAL. A BUSINESS end user
+/// may be opened without it; then `externalCustomerId` is required (the wallet
+/// cannot be found by phone).
+pub(crate) fn end_user_phone(fields: &Map<String, Value>) -> Result<()> {
+    let has_text = |name: &str| {
+        fields
+            .get(name)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    };
+    if has_text("phone") {
+        return Ok(());
+    }
+    if fields.get("accountType").and_then(Value::as_str) != Some(wallet_account_type::BUSINESS) {
+        return Err(Error::Invalid("phone (required for accountType PERSONAL)"));
+    }
+    if !has_text("externalCustomerId") {
+        return Err(Error::Invalid(
+            "externalCustomerId (required for a BUSINESS end user without phone)",
+        ));
+    }
+    Ok(())
+}
+
 /// `customerContact: {email}` of create end user: the address the customer
 /// session code goes to, pinned for good. Requires `externalCustomerId` and
 /// `accountType: PERSONAL`. Returns the contact to send (the e-mail trimmed).
